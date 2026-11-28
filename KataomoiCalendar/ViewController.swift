@@ -2264,8 +2264,9 @@ struct DashView: View {
             Text("ウィジェット連携（確認用）")
                 .font(.system(.caption, design: .rounded).weight(.bold))
                 .foregroundStyle(store.theme.muted)
-            diagRow("付与グループ", SharedStore.provisionedGroupIDs().first ?? "なし")
-            diagRow("共有フォルダ", SharedStore.fileURL != nil ? "OK" : "取得できず")
+            diagRow("付与グループ", SharedStore.provisionedGroupIDs().isEmpty ? "なし" : SharedStore.provisionedGroupIDs().joined(separator: " "))
+            diagRow("共有フォルダ", SharedStore.workingGroupID == nil ? "取得できず" : "OK")
+            diagRow("使えるグループ", SharedStore.workingGroupID ?? "なし")
             diagRow("最終書込み", lastWidgetWriteText)
         }
         .padding(16)
@@ -3894,17 +3895,32 @@ enum GeminiClient {
             "generationConfig": ["temperature": 0.85, "maxOutputTokens": 1200]
         ]
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (data, _) = try await URLSession.shared.data(for: req)
-        let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-        if let candidates = obj?["candidates"] as? [[String: Any]],
-           let content = candidates.first?["content"] as? [String: Any],
-           let parts = content["parts"] as? [[String: Any]],
-           let text = parts.compactMap({ $0["text"] as? String }).first, !text.isEmpty {
-            return text
+        var lastMessage = "応答を読み取れませんでした"
+        for attempt in 0..<3 {
+            if attempt > 0 {
+                try await Task.sleep(nanoseconds: UInt64(attempt) * 2_000_000_000)
+            }
+            let (data, response) = try await URLSession.shared.data(for: req)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+            if let candidates = obj?["candidates"] as? [[String: Any]],
+               let content = candidates.first?["content"] as? [String: Any],
+               let parts = content["parts"] as? [[String: Any]],
+               let text = parts.compactMap({ $0["text"] as? String }).first, !text.isEmpty {
+                return text
+            }
+            if let err = obj?["error"] as? [String: Any], let msg = err["message"] as? String {
+                lastMessage = msg
+                let busy = status == 503 || status == 429
+                    || (err["status"] as? String) == "UNAVAILABLE"
+                    || msg.contains("high demand") || msg.contains("overloaded")
+                if busy {
+                    if attempt < 2 { continue }
+                    throw NSError(domain: "Gemini", code: 503, userInfo: [NSLocalizedDescriptionKey: "AIが混み合っています。少し待ってからもう一度送ってみてください"])
+                }
+                throw NSError(domain: "Gemini", code: 0, userInfo: [NSLocalizedDescriptionKey: msg])
+            }
         }
-        if let err = obj?["error"] as? [String: Any], let msg = err["message"] as? String {
-            throw NSError(domain: "Gemini", code: 0, userInfo: [NSLocalizedDescriptionKey: msg])
-        }
-        throw NSError(domain: "Gemini", code: -1, userInfo: [NSLocalizedDescriptionKey: "応答を読み取れませんでした"])
+        throw NSError(domain: "Gemini", code: -1, userInfo: [NSLocalizedDescriptionKey: lastMessage])
     }
 }

@@ -7,6 +7,9 @@ import ActivityKit
 
 enum SharedStore {
     static let fallbackGroupID = "group.com.moppi.kataomoi"
+    /// The ID the signer actually registered on device (observed 2026-11-15):
+    /// SideStore appended a suffix to the requested group ID.
+    static let registeredGroupID = "group.com.moppi.kataomoi.R3Y4D9J72DUM"
     static let fileName = "widget-data.json"
 
     /// App groups actually granted to THIS bundle, read from its embedded
@@ -29,17 +32,21 @@ enum SharedStore {
 
     private static var candidateIDs: [String] {
         var ids = provisionedGroupIDs()
+        if !ids.contains(registeredGroupID) { ids.append(registeredGroupID) }
         if !ids.contains(fallbackGroupID) { ids.append(fallbackGroupID) }
         return ids
     }
 
+    /// First candidate whose group container this process can actually open.
+    static var workingGroupID: String? {
+        candidateIDs.first {
+            FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0) != nil
+        }
+    }
+
     static var groupID: String { candidateIDs.first ?? fallbackGroupID }
 
-    static var fileURL: URL? {
-        FileManager.default
-            .containerURL(forSecurityApplicationGroupIdentifier: groupID)?
-            .appendingPathComponent(fileName)
-    }
+    static var fileURL: URL? { allFileURLs.first }
 
     static var allFileURLs: [URL] {
         candidateIDs.compactMap {

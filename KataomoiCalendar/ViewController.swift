@@ -261,6 +261,29 @@ struct LineDay: Codable, Identifiable, Equatable, Hashable {
     var manual: Bool = false
     /// The best / happiest thing talked about on LINE that day, written by hand.
     var note: String = ""
+    // Category counts from the import (counts only, never message text).
+    var stampM: Int = 0
+    var stampT: Int = 0
+    var photoM: Int = 0
+    var photoT: Int = 0
+    var videoM: Int = 0
+    var videoT: Int = 0
+    var callM: Int = 0
+    var callT: Int = 0
+    var questionM: Int = 0
+    var questionT: Int = 0
+    var suggestM: Int = 0
+    var suggestT: Int = 0
+    var emotionM: Int = 0
+    var emotionT: Int = 0
+    var careM: Int = 0
+    var careT: Int = 0
+    var charsM: Int = 0
+    var charsT: Int = 0
+    var replySecM: Int = 0
+    var replyCntM: Int = 0
+    var replySecT: Int = 0
+    var replyCntT: Int = 0
 
     var id: String { personId + "|" + date }
 
@@ -273,6 +296,9 @@ struct LineDay: Codable, Identifiable, Equatable, Hashable {
 
     private enum CodingKeys: String, CodingKey {
         case personId, date, total, mine, theirs, firstMine, lastMine, manual, note
+        case stampM, stampT, photoM, photoT, videoM, videoT, callM, callT
+        case questionM, questionT, suggestM, suggestT, emotionM, emotionT, careM, careT
+        case charsM, charsT, replySecM, replyCntM, replySecT, replyCntT
     }
 
     init(from decoder: Decoder) throws {
@@ -286,6 +312,28 @@ struct LineDay: Codable, Identifiable, Equatable, Hashable {
         lastMine = try c.decodeIfPresent(Bool.self, forKey: .lastMine)
         manual = try c.decodeIfPresent(Bool.self, forKey: .manual) ?? false
         note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
+        stampM = try c.decodeIfPresent(Int.self, forKey: .stampM) ?? 0
+        stampT = try c.decodeIfPresent(Int.self, forKey: .stampT) ?? 0
+        photoM = try c.decodeIfPresent(Int.self, forKey: .photoM) ?? 0
+        photoT = try c.decodeIfPresent(Int.self, forKey: .photoT) ?? 0
+        videoM = try c.decodeIfPresent(Int.self, forKey: .videoM) ?? 0
+        videoT = try c.decodeIfPresent(Int.self, forKey: .videoT) ?? 0
+        callM = try c.decodeIfPresent(Int.self, forKey: .callM) ?? 0
+        callT = try c.decodeIfPresent(Int.self, forKey: .callT) ?? 0
+        questionM = try c.decodeIfPresent(Int.self, forKey: .questionM) ?? 0
+        questionT = try c.decodeIfPresent(Int.self, forKey: .questionT) ?? 0
+        suggestM = try c.decodeIfPresent(Int.self, forKey: .suggestM) ?? 0
+        suggestT = try c.decodeIfPresent(Int.self, forKey: .suggestT) ?? 0
+        emotionM = try c.decodeIfPresent(Int.self, forKey: .emotionM) ?? 0
+        emotionT = try c.decodeIfPresent(Int.self, forKey: .emotionT) ?? 0
+        careM = try c.decodeIfPresent(Int.self, forKey: .careM) ?? 0
+        careT = try c.decodeIfPresent(Int.self, forKey: .careT) ?? 0
+        charsM = try c.decodeIfPresent(Int.self, forKey: .charsM) ?? 0
+        charsT = try c.decodeIfPresent(Int.self, forKey: .charsT) ?? 0
+        replySecM = try c.decodeIfPresent(Int.self, forKey: .replySecM) ?? 0
+        replyCntM = try c.decodeIfPresent(Int.self, forKey: .replyCntM) ?? 0
+        replySecT = try c.decodeIfPresent(Int.self, forKey: .replySecT) ?? 0
+        replyCntT = try c.decodeIfPresent(Int.self, forKey: .replyCntT) ?? 0
     }
 }
 
@@ -298,13 +346,18 @@ struct AppSettings: Codable, Hashable {
     var spId: String = ""
     var aiKey: String = ""
     var aiModel: String = "gemini-3.8-flash"
+    /// Lightweight model for the many LINE analysis calls.
+    var lineAiModel: String = "gemini-3.8-flash-lite"
     var tabNames: [String: String] = [:]
     var tabsShow: [String: Bool] = [:]
     var mileEvent: Bool = true
     var mileStep: Int = 100
+    /// "theme": a person's accent color follows the app theme color.
+    /// "own": each person's individually set color is used.
+    var personColorMode: String = "theme"
 
     private enum CodingKeys: String, CodingKey {
-        case icons, celebrate, style, dash, widgets, spId, tabNames, tabsShow, mileEvent, mileStep, aiKey, aiModel
+        case icons, celebrate, style, dash, widgets, spId, tabNames, tabsShow, mileEvent, mileStep, aiKey, aiModel, personColorMode, lineAiModel
     }
 
     init() {}
@@ -319,10 +372,12 @@ struct AppSettings: Codable, Hashable {
         spId = try c.decodeIfPresent(String.self, forKey: .spId) ?? ""
         aiKey = try c.decodeIfPresent(String.self, forKey: .aiKey) ?? ""
         aiModel = try c.decodeIfPresent(String.self, forKey: .aiModel) ?? "gemini-3.8-flash"
+        lineAiModel = try c.decodeIfPresent(String.self, forKey: .lineAiModel) ?? "gemini-3.8-flash-lite"
         tabNames = try c.decodeIfPresent([String: String].self, forKey: .tabNames) ?? [:]
         tabsShow = try c.decodeIfPresent([String: Bool].self, forKey: .tabsShow) ?? [:]
         mileEvent = try c.decodeIfPresent(Bool.self, forKey: .mileEvent) ?? true
         mileStep = try c.decodeIfPresent(Int.self, forKey: .mileStep) ?? 100
+        personColorMode = try c.decodeIfPresent(String.self, forKey: .personColorMode) ?? "theme"
     }
 }
 
@@ -362,6 +417,37 @@ struct PhraseItem: Codable, Identifiable, Equatable {
     }
 }
 
+/// AI-generated texts for one person's LINE analysis. Only the generated
+/// texts are stored, never the talk history itself.
+struct LineAIResult: Codable, Identifiable, Equatable, Hashable {
+    var personId: String
+    var monthSummaries: [String: String] = [:]
+    var future: String = ""
+    var values: String = ""
+    var play: String = ""
+    var action: String = ""
+    var updatedAt: String = ""
+
+    var id: String { personId }
+
+    init(personId: String) { self.personId = personId }
+
+    private enum CodingKeys: String, CodingKey {
+        case personId, monthSummaries, future, values, play, action, updatedAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        personId = try c.decodeIfPresent(String.self, forKey: .personId) ?? ""
+        monthSummaries = try c.decodeIfPresent([String: String].self, forKey: .monthSummaries) ?? [:]
+        future = try c.decodeIfPresent(String.self, forKey: .future) ?? ""
+        values = try c.decodeIfPresent(String.self, forKey: .values) ?? ""
+        play = try c.decodeIfPresent(String.self, forKey: .play) ?? ""
+        action = try c.decodeIfPresent(String.self, forKey: .action) ?? ""
+        updatedAt = try c.decodeIfPresent(String.self, forKey: .updatedAt) ?? ""
+    }
+}
+
 struct CalendarData: Codable {
     var persons: [Person] = []
     var entries: [Entry] = []
@@ -369,11 +455,12 @@ struct CalendarData: Codable {
     var todos: [TodoItem] = []
     var phrases: [PhraseItem] = []
     var lineDays: [LineDay] = []
+    var lineAI: [LineAIResult] = []
 
-    private enum CodingKeys: String, CodingKey { case persons, entries, settings, todos, phrases, lineDays }
+    private enum CodingKeys: String, CodingKey { case persons, entries, settings, todos, phrases, lineDays, lineAI }
 
-    init(persons: [Person] = [], entries: [Entry] = [], settings: AppSettings = AppSettings(), todos: [TodoItem] = [], phrases: [PhraseItem] = [], lineDays: [LineDay] = []) {
-        self.persons = persons; self.entries = entries; self.settings = settings; self.todos = todos; self.phrases = phrases; self.lineDays = lineDays
+    init(persons: [Person] = [], entries: [Entry] = [], settings: AppSettings = AppSettings(), todos: [TodoItem] = [], phrases: [PhraseItem] = [], lineDays: [LineDay] = [], lineAI: [LineAIResult] = []) {
+        self.persons = persons; self.entries = entries; self.settings = settings; self.todos = todos; self.phrases = phrases; self.lineDays = lineDays; self.lineAI = lineAI
     }
 
     init(from decoder: Decoder) throws {
@@ -384,6 +471,7 @@ struct CalendarData: Codable {
         todos = try c.decodeIfPresent([TodoItem].self, forKey: .todos) ?? []
         phrases = try c.decodeIfPresent([PhraseItem].self, forKey: .phrases) ?? []
         lineDays = try c.decodeIfPresent([LineDay].self, forKey: .lineDays) ?? []
+        lineAI = try c.decodeIfPresent([LineAIResult].self, forKey: .lineAI) ?? []
     }
 }
 
@@ -398,6 +486,9 @@ struct BackupFile: Codable {
     var todos: [TodoItem]?
     var phrases: [PhraseItem]?
     var lineDays: [LineDay]?
+    var customColor: String?
+    var customColors: [String]?
+    var lineAI: [LineAIResult]?
 }
 
 // MARK: - Themes
@@ -540,6 +631,7 @@ final class CalendarStore: ObservableObject {
     @Published var data: CalendarData
     @Published var themeKey: AppThemeKey
     @Published var customColorHex: String
+    @Published var customColors: [String] = []
     @Published var celebration: Celebration?
     @Published var milestoneText: String?
     @Published var birthdayText: String?
@@ -562,6 +654,32 @@ final class CalendarStore: ObservableObject {
         save()
     }
 
+    /// Adds a color to the saved custom colors (no duplicates) and applies
+    /// it as the current custom theme.
+    func addCustomColor(_ hex: String) {
+        if !customColors.contains(where: { $0.lowercased() == hex.lowercased() }) {
+            customColors.append(hex)
+        }
+        customColorHex = hex
+        themeKey = .custom
+        save()
+    }
+
+    /// Applies an already-saved custom color as the theme.
+    func applyCustomColor(_ hex: String) {
+        customColorHex = hex
+        themeKey = .custom
+        save()
+    }
+
+    func removeCustomColor(_ hex: String) {
+        customColors.removeAll { $0.lowercased() == hex.lowercased() }
+        if customColorHex.lowercased() == hex.lowercased() {
+            customColorHex = customColors.first ?? "#e8698a"
+        }
+        save()
+    }
+
     private var fileURL: URL {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("KataomoiCalendar", isDirectory: true)
@@ -581,6 +699,13 @@ final class CalendarStore: ObservableObject {
         let savedTheme = UserDefaults.standard.string(forKey: "kataomoi-theme") ?? "pink"
         themeKey = AppThemeKey(rawValue: savedTheme) ?? .pink
         customColorHex = UserDefaults.standard.string(forKey: "kataomoi-theme-custom") ?? "#e8698a"
+        var savedCustoms = UserDefaults.standard.stringArray(forKey: "kataomoi-theme-customs") ?? []
+        if savedCustoms.isEmpty {
+            savedCustoms = [customColorHex]
+        } else if !savedCustoms.contains(where: { $0.lowercased() == customColorHex.lowercased() }) {
+            savedCustoms.append(customColorHex)
+        }
+        customColors = savedCustoms
         calendarPersonID = loaded.persons.first?.id
         var introducedPhrase = false
         if !UserDefaults.standard.bool(forKey: "kataomoi-phrase-introduced") {
@@ -599,13 +724,14 @@ final class CalendarStore: ObservableObject {
         }
         UserDefaults.standard.set(themeKey.rawValue, forKey: "kataomoi-theme")
         UserDefaults.standard.set(customColorHex, forKey: "kataomoi-theme-custom")
+        UserDefaults.standard.set(customColors, forKey: "kataomoi-theme-customs")
         writeWidgetSnapshot()
     }
 
     private func writeWidgetSnapshot() {
         let snapshot = WidgetSnapshot(
             persons: data.persons.map { p in
-                .init(name: p.name, since: p.since, color: p.color, rel: p.rel ?? "片思い", birthday: p.birthday,
+                .init(name: p.name, since: p.since, color: self.accentHex(for: p), rel: p.rel ?? "片思い", birthday: p.birthday,
                       lineStreak: self.lineStreak(for: p.id),
                       lineToday: self.lineDay(for: p.id, on: DateKit.todayString()) != nil)
             },
@@ -628,6 +754,17 @@ final class CalendarStore: ObservableObject {
     func setTheme(_ key: AppThemeKey) {
         themeKey = key
         save()
+    }
+
+    /// The accent color used everywhere a person is shown (dots, bars,
+    /// buttons, graphs). Follows the theme color unless the user switched
+    /// to per-person colors in Settings.
+    func accentColor(for person: Person) -> Color {
+        data.settings.personColorMode == "own" ? Color(hex: person.color) : theme.rose
+    }
+
+    func accentHex(for person: Person) -> String {
+        data.settings.personColorMode == "own" ? person.color : theme.rose.hexString
     }
 
     func person(_ id: String?) -> Person? {
@@ -741,6 +878,19 @@ final class CalendarStore: ObservableObject {
         data.lineDays.first { $0.personId == personID && $0.date == date }
     }
 
+    func lineAIResult(for personID: String) -> LineAIResult? {
+        data.lineAI.first { $0.personId == personID }
+    }
+
+    func saveLineAIResult(_ result: LineAIResult) {
+        if let idx = data.lineAI.firstIndex(where: { $0.personId == result.personId }) {
+            data.lineAI[idx] = result
+        } else {
+            data.lineAI.append(result)
+        }
+        save()
+    }
+
     func lineTalkedDates(for personID: String) -> Set<String> {
         Set(data.lineDays.filter { $0.personId == personID }.map { $0.date })
     }
@@ -815,7 +965,10 @@ final class CalendarStore: ObservableObject {
     func importLineDays(personID: String, days: [LineDay]) {
         var byDate: [String: LineDay] = [:]
         for day in data.lineDays where day.personId == personID { byDate[day.date] = day }
-        for day in days { byDate[day.date] = day }
+        for var day in days {
+            if let old = byDate[day.date], !old.note.isEmpty { day.note = old.note }
+            byDate[day.date] = day
+        }
         data.lineDays.removeAll { $0.personId == personID }
         data.lineDays.append(contentsOf: byDate.values.sorted { $0.date < $1.date })
         save()
@@ -944,7 +1097,9 @@ final class CalendarStore: ObservableObject {
                                 theme: themeKey.rawValue,
                                 persons: data.persons, entries: data.entries,
                                 settings: data.settings, todos: data.todos, phrases: data.phrases,
-                                lineDays: data.lineDays)
+                                lineDays: data.lineDays,
+                                customColor: customColorHex, customColors: customColors,
+                                lineAI: data.lineAI)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         let raw = try encoder.encode(backup)
@@ -960,8 +1115,19 @@ final class CalendarStore: ObservableObject {
         if replace {
             data = CalendarData(persons: backup.persons, entries: backup.entries,
                                 settings: backup.settings ?? AppSettings(), todos: backup.todos ?? [], phrases: backup.phrases ?? [],
-                                lineDays: backup.lineDays ?? [])
+                                lineDays: backup.lineDays ?? [], lineAI: backup.lineAI ?? [])
             if let t = backup.theme, let key = AppThemeKey(rawValue: t) { themeKey = key }
+            if let cc = backup.customColor { customColorHex = cc }
+            if let list = backup.customColors {
+                customColors = list
+                if let cc = backup.customColor,
+                   !customColors.contains(where: { $0.lowercased() == cc.lowercased() }) {
+                    customColors.append(cc)
+                }
+            } else if let cc = backup.customColor,
+                      !customColors.contains(where: { $0.lowercased() == cc.lowercased() }) {
+                customColors = [cc]
+            }
             calendarPersonID = data.persons.first?.id
         } else {
             let personIDs = Set(data.persons.map { $0.id })
@@ -976,6 +1142,20 @@ final class CalendarStore: ObservableObject {
             for day in data.lineDays { lineByKey[day.id] = day }
             for day in backup.lineDays ?? [] where lineByKey[day.id] == nil { lineByKey[day.id] = day }
             data.lineDays = lineByKey.values.sorted { $0.date < $1.date }
+            for hex in backup.customColors ?? [] where !customColors.contains(where: { $0.lowercased() == hex.lowercased() }) {
+                customColors.append(hex)
+            }
+            if let cc = backup.customColor,
+               !customColors.contains(where: { $0.lowercased() == cc.lowercased() }) {
+                customColors.append(cc)
+            }
+            for result in backup.lineAI ?? [] {
+                if let idx = data.lineAI.firstIndex(where: { $0.personId == result.personId }) {
+                    data.lineAI[idx] = result
+                } else {
+                    data.lineAI.append(result)
+                }
+            }
         }
         save()
     }
@@ -1007,7 +1187,22 @@ enum LineImportParser {
         var bySender: [String: Int] = [:]
         var firstSender: String?
         var lastSender: String?
+        /// Per-sender category counts: stamp/photo/video/call/question/
+        /// suggest/emotion/care/chars/replySec/replyCnt.
+        var cat: [String: [String: Int]] = [:]
+
+        mutating func add(_ sender: String, _ key: String, _ value: Int = 1) {
+            cat[sender, default: [:]][key, default: 0] += value
+        }
+        func get(_ sender: String?, _ key: String) -> Int {
+            guard let sender else { return 0 }
+            return cat[sender]?[key] ?? 0
+        }
     }
+
+    private static let careWords = ["ありがとう", "嬉しい", "うれしい", "ごめん", "大丈夫", "おつかれ", "お疲れ", "好き", "心配", "無理しないで", "お大事に", "がんばって", "頑張って"]
+    private static let suggestWords = ["しよう", "しない？", "しない?", "行こう", "いこう", "やろう", "どう？", "どう?", "みよう", "みない？"]
+    private static let emotionMarks = ["笑", "！", "!", "😊", "🥰", "😂", "🤣", "😍", "😭", "✨", "💕", "❤️"]
 
     static func parse(_ text: String) -> Result? {
         var partnerName: String?
@@ -1019,12 +1214,15 @@ enum LineImportParser {
         }
 
         let dateRegex = try? NSRegularExpression(pattern: "^([0-9]{4})/([0-9]{2})/([0-9]{2})\\(")
-        let msgRegex = try? NSRegularExpression(pattern: "^([0-9]{2}):([0-9]{2})\t([^\t]+)\t")
+        let msgRegex = try? NSRegularExpression(pattern: "^([0-9]{2}):([0-9]{2})\t([^\t]+)\t(.*)$")
 
         var order: [String] = []
         var acc: [String: DayAcc] = [:]
         var currentDate: String?
         var totalMessages = 0
+        var prevSender: String?
+        var prevMinutes = 0
+        var lastSenderForContinuation: String?
 
         for rawLine in text.components(separatedBy: .newlines) {
             let line = rawLine.trimmingCharacters(in: .init(charactersIn: "\r"))
@@ -1038,16 +1236,58 @@ enum LineImportParser {
                     acc[currentDate!] = DayAcc()
                     order.append(currentDate!)
                 }
+                prevSender = nil
+                lastSenderForContinuation = nil
                 continue
             }
-            guard let currentDate, var day = acc[currentDate],
-                  let m = msgRegex?.firstMatch(in: line, range: full),
-                  let sRange = Range(m.range(at: 3), in: line) else { continue }
+            guard let currentDate, var day = acc[currentDate] else { continue }
+            guard let m = msgRegex?.firstMatch(in: line, range: full),
+                  let hRange = Range(m.range(at: 1), in: line),
+                  let minRange = Range(m.range(at: 2), in: line),
+                  let sRange = Range(m.range(at: 3), in: line),
+                  let cRange = Range(m.range(at: 4), in: line) else {
+                // Continuation line of a multi-line message: count its
+                // characters toward the previous sender.
+                if let last = lastSenderForContinuation {
+                    day.add(last, "chars", line.count)
+                    acc[currentDate] = day
+                }
+                continue
+            }
             let sender = String(line[sRange])
+            let content = String(line[cRange])
+            let minutes = (Int(line[hRange]) ?? 0) * 60 + (Int(line[minRange]) ?? 0)
             day.total += 1
             day.bySender[sender, default: 0] += 1
             if day.firstSender == nil { day.firstSender = sender }
             day.lastSender = sender
+            if let prev = prevSender, prev != sender {
+                let delta = minutes - prevMinutes
+                if delta >= 0 && delta <= 720 {
+                    day.add(sender, "replySec", delta * 60)
+                    day.add(sender, "replyCnt")
+                }
+            }
+            prevSender = sender
+            prevMinutes = minutes
+            lastSenderForContinuation = sender
+            if content == "[スタンプ]" {
+                day.add(sender, "stamp")
+            } else if content == "[写真]" {
+                day.add(sender, "photo")
+            } else if content == "[動画]" {
+                day.add(sender, "video")
+            } else if content.contains("通話") {
+                day.add(sender, "call")
+            } else if content.hasPrefix("[") {
+                // Other media markers: counted in the total only.
+            } else {
+                day.add(sender, "chars", content.count)
+                if content.contains("？") || content.contains("?") { day.add(sender, "question") }
+                if suggestWords.contains(where: { content.contains($0) }) { day.add(sender, "suggest") }
+                if careWords.contains(where: { content.contains($0) }) { day.add(sender, "care") }
+                if emotionMarks.contains(where: { content.contains($0) }) { day.add(sender, "emotion") }
+            }
             acc[currentDate] = day
             totalMessages += 1
         }
@@ -1060,16 +1300,80 @@ enum LineImportParser {
             var theirs = 0
             var firstMine: Bool?
             var lastMine: Bool?
+            var result = LineDay(personId: "", date: date, total: day.total, mine: 0, theirs: 0, manual: false)
             if let partnerName, day.bySender[partnerName] != nil {
                 theirs = day.bySender[partnerName] ?? 0
                 mine = day.total - theirs
                 if let first = day.firstSender { firstMine = first != partnerName }
                 if let last = day.lastSender { lastMine = last != partnerName }
+                let others = day.bySender.keys.filter { $0 != partnerName }
+                let myName = others.max(by: { (day.bySender[$0] ?? 0) < (day.bySender[$1] ?? 0) })
+                result.mine = mine
+                result.theirs = theirs
+                result.firstMine = firstMine
+                result.lastMine = lastMine
+                result.stampM = day.get(myName, "stamp"); result.stampT = day.get(partnerName, "stamp")
+                result.photoM = day.get(myName, "photo"); result.photoT = day.get(partnerName, "photo")
+                result.videoM = day.get(myName, "video"); result.videoT = day.get(partnerName, "video")
+                result.callM = day.get(myName, "call"); result.callT = day.get(partnerName, "call")
+                result.questionM = day.get(myName, "question"); result.questionT = day.get(partnerName, "question")
+                result.suggestM = day.get(myName, "suggest"); result.suggestT = day.get(partnerName, "suggest")
+                result.emotionM = day.get(myName, "emotion"); result.emotionT = day.get(partnerName, "emotion")
+                result.careM = day.get(myName, "care"); result.careT = day.get(partnerName, "care")
+                result.charsM = day.get(myName, "chars"); result.charsT = day.get(partnerName, "chars")
+                result.replySecM = day.get(myName, "replySec"); result.replyCntM = day.get(myName, "replyCnt")
+                result.replySecT = day.get(partnerName, "replySec"); result.replyCntT = day.get(partnerName, "replyCnt")
             }
-            return LineDay(personId: "", date: date, total: day.total, mine: mine, theirs: theirs,
-                           firstMine: firstMine, lastMine: lastMine, manual: false)
+            return result
         }
         return Result(days: days, partnerName: partnerName, totalMessages: totalMessages)
+    }
+
+    /// Labeled message lines ("自分: ..." / "相手: ...") grouped by month,
+    /// evenly sampled down to a character cap per month. Used only for the
+    /// AI analysis; the text itself is never stored.
+    static func monthlySamples(_ text: String, capPerMonth: Int = 5000) -> [(month: String, sample: String)] {
+        let parsed = parse(text)
+        let partner = parsed?.partnerName
+        let dateRegex = try? NSRegularExpression(pattern: "^([0-9]{4})/([0-9]{2})/([0-9]{2})\\(")
+        let msgRegex = try? NSRegularExpression(pattern: "^([0-9]{2}):([0-9]{2})\t([^\t]+)\t(.*)$")
+        var months: [String: [String]] = [:]
+        var currentMonth: String?
+        for rawLine in text.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .init(charactersIn: "\r"))
+            let full = NSRange(line.startIndex..<line.endIndex, in: line)
+            if let m = dateRegex?.firstMatch(in: line, range: full),
+               let y = Range(m.range(at: 1), in: line),
+               let mo = Range(m.range(at: 2), in: line) {
+                currentMonth = "\(line[y])-\(line[mo])"
+                continue
+            }
+            guard let currentMonth,
+                  let m = msgRegex?.firstMatch(in: line, range: full),
+                  let sRange = Range(m.range(at: 3), in: line),
+                  let cRange = Range(m.range(at: 4), in: line) else { continue }
+            let sender = String(line[sRange])
+            let content = String(line[cRange])
+            let label = (partner != nil && sender == partner) ? "相手" : "自分"
+            months[currentMonth, default: []].append("\(label): \(content)")
+        }
+        return months.keys.sorted().map { month in
+            (month: month, sample: sampleLines(months[month] ?? [], cap: capPerMonth))
+        }
+    }
+
+    static func sampleLines(_ lines: [String], cap: Int) -> String {
+        let joined = lines.joined(separator: "\n")
+        if joined.count <= cap { return joined }
+        let targetCount = max(10, lines.count * cap / max(1, joined.count))
+        let stride = max(1, lines.count / targetCount)
+        var picked: [String] = []
+        var idx = 0
+        while idx < lines.count {
+            picked.append(lines[idx])
+            idx += stride
+        }
+        return picked.joined(separator: "\n")
     }
 }
 
@@ -1195,14 +1499,14 @@ struct PersonAvatar: View {
                     .scaledToFill()
             } else if store.data.settings.icons {
                 ZStack {
-                    Circle().fill(Color(hex: person.color))
+                    Circle().fill(store.accentColor(for: person))
                     Text(String(person.name.prefix(1)))
                         .font(.system(size: size * 0.42, weight: .bold, design: .rounded))
                         .foregroundStyle(.white)
                 }
             } else {
                 Circle()
-                    .fill(Color(hex: person.color))
+                    .fill(store.accentColor(for: person))
                     .frame(width: 12, height: 12)
             }
         }
@@ -1458,7 +1762,7 @@ struct HomeView: View {
                         .foregroundStyle(.white)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 5)
-                        .background(Color(hex: person.color), in: Capsule())
+                        .background(store.accentColor(for: person), in: Capsule())
                     Text(talkedToday ? "今日もLINEした" : "今日はまだLINEしてない")
                         .font(.system(.caption, design: .rounded).weight(.medium))
                         .foregroundStyle(store.theme.sub)
@@ -1495,7 +1799,7 @@ struct HomeView: View {
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 11)
-                    .background(Color(hex: person.color), in: Capsule())
+                    .background(store.accentColor(for: person), in: Capsule())
             }
             .buttonStyle(.plain)
             .padding(.top, 12)
@@ -1813,7 +2117,7 @@ struct CalendarView: View {
                     } label: {
                         HStack(spacing: 7) {
                             Circle()
-                                .fill(active ? Color.white.opacity(0.9) : Color(hex: p.color))
+                                .fill(active ? Color.white.opacity(0.9) : store.accentColor(for: p))
                                 .frame(width: 7, height: 7)
                             Text(p.name)
                                 .font(.system(.subheadline, design: .rounded).weight(.semibold))
@@ -1821,8 +2125,8 @@ struct CalendarView: View {
                         .foregroundStyle(active ? Color.white : store.theme.text)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
-                        .background(active ? Color(hex: p.color) : store.theme.card, in: Capsule())
-                        .overlay(Capsule().strokeBorder(Color(hex: p.color).opacity(active ? 0 : 0.35), lineWidth: 1))
+                        .background(active ? store.accentColor(for: p) : store.theme.card, in: Capsule())
+                        .overlay(Capsule().strokeBorder(store.accentColor(for: p).opacity(active ? 0 : 0.35), lineWidth: 1))
                     }
                     .buttonStyle(.plain)
                 }
@@ -1983,7 +2287,7 @@ struct CalendarView: View {
                 .frame(height: 30)
                 HStack(spacing: 3) {
                     if !entries.isEmpty {
-                        Circle().fill(Color(hex: person?.color ?? "#e8698a")).frame(width: 5, height: 5)
+                        Circle().fill((person.map { store.accentColor(for: $0) } ?? store.theme.rose)).frame(width: 5, height: 5)
                     }
                     if hasLine {
                         Circle().fill(Color(hex: "#06C755")).frame(width: 5, height: 5)
@@ -2068,7 +2372,7 @@ struct CalendarView: View {
                 specialRow(icon: "heart.fill", color: store.theme.blush, text: "好きになった日")
             }
             if person.met == ds {
-                specialRow(icon: "sparkles", color: Color(hex: person.color), text: "出会った日")
+                specialRow(icon: "sparkles", color: store.accentColor(for: person), text: "出会った日")
             }
             if person.mutual == ds {
                 specialRow(icon: "heart.circle.fill", color: Color(hex: "#e8698a"), text: "両思いになった日")
@@ -2129,7 +2433,7 @@ struct CalendarView: View {
         } label: {
             HStack(alignment: .top, spacing: 10) {
                 RoundedRectangle(cornerRadius: 2, style: .continuous)
-                    .fill(Color(hex: person?.color ?? "#e8698a"))
+                    .fill((person.map { store.accentColor(for: $0) } ?? store.theme.rose))
                     .frame(width: 4)
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 8) {
@@ -2230,7 +2534,7 @@ struct DaySheet: View {
                 if let person {
                     Section {
                         HStack(spacing: 8) {
-                            Circle().fill(Color(hex: person.color)).frame(width: 8, height: 8)
+                            Circle().fill(store.accentColor(for: person)).frame(width: 8, height: 8)
                             Text(person.name)
                                 .font(.system(.subheadline, design: .rounded).weight(.semibold))
                             Spacer()
@@ -2453,6 +2757,12 @@ struct LineView: View {
     @State private var showImporter = false
     @State private var alertText: String?
     @State private var manualDate = Date()
+    @State private var showAIImporter = false
+    @State private var aiRunning = false
+    @State private var aiStatus = ""
+    @State private var chatQuestion = ""
+    @State private var chatBusy = false
+    @State private var chatLog: [(q: String, a: String)] = []
 
     private var person: Person? {
         store.person(selectedPersonID ?? store.calendarPersonID)
@@ -2485,6 +2795,15 @@ struct LineView: View {
                             heatmapCard(person, days: days)
                             monthlyCard(person, days: days)
                             balanceCard(person, days: days)
+                            scoreCard(person, days: days)
+                            ratioCard(person, days: days)
+                            typeBalanceCard(person, days: days)
+                            if let ai = store.lineAIResult(for: person.id) {
+                                aiTypeCard(person, ai: ai)
+                                aiSummaryCard(person, ai: ai)
+                            }
+                            aiAnalysisCard(person)
+                            aiChatCard(person, days: days)
                             missingCard(person)
                         }
                         manualCard(person)
@@ -2492,7 +2811,7 @@ struct LineView: View {
                     }
                 }
                 .padding(.horizontal, 16)
-                .padding(.top, 12)
+                .padding(.top, 32)
                 .padding(.bottom, 28)
             }
             .background(store.theme.cream.ignoresSafeArea())
@@ -2508,6 +2827,9 @@ struct LineView: View {
             .fileImporter(isPresented: $showImporter, allowedContentTypes: [.plainText, .text]) { result in
                 if let person { handleImport(result, personID: person.id) }
             }
+            .fileImporter(isPresented: $showAIImporter, allowedContentTypes: [.plainText, .text]) { result in
+                if let person { handleAIImport(result, person: person) }
+            }
         }
     }
 
@@ -2522,7 +2844,7 @@ struct LineView: View {
                     } label: {
                         HStack(spacing: 7) {
                             Circle()
-                                .fill(active ? Color.white.opacity(0.9) : Color(hex: p.color))
+                                .fill(active ? Color.white.opacity(0.9) : store.accentColor(for: p))
                                 .frame(width: 7, height: 7)
                             Text(p.name)
                                 .font(.system(.subheadline, design: .rounded).weight(.semibold))
@@ -2530,8 +2852,8 @@ struct LineView: View {
                         .foregroundStyle(active ? Color.white : store.theme.text)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
-                        .background(active ? Color(hex: p.color) : store.theme.card, in: Capsule())
-                        .overlay(Capsule().strokeBorder(Color(hex: p.color).opacity(active ? 0 : 0.35), lineWidth: 1))
+                        .background(active ? store.accentColor(for: p) : store.theme.card, in: Capsule())
+                        .overlay(Capsule().strokeBorder(store.accentColor(for: p).opacity(active ? 0 : 0.35), lineWidth: 1))
                     }
                     .buttonStyle(.plain)
                 }
@@ -2557,7 +2879,7 @@ struct LineView: View {
                     .foregroundStyle(talkedToday ? .white : store.theme.sub)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 5)
-                    .background(talkedToday ? Color(hex: person.color) : store.theme.petal, in: Capsule())
+                    .background(talkedToday ? store.accentColor(for: person) : store.theme.petal, in: Capsule())
             }
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text("\(streak)")
@@ -2634,13 +2956,13 @@ struct LineView: View {
                     .fill(store.theme.petal)
                     .frame(width: 14, height: 14)
                 RoundedRectangle(cornerRadius: 3, style: .continuous)
-                    .fill(Color(hex: person.color).opacity(0.4))
+                    .fill(store.accentColor(for: person).opacity(0.4))
                     .frame(width: 14, height: 14)
                 RoundedRectangle(cornerRadius: 3, style: .continuous)
-                    .fill(Color(hex: person.color).opacity(0.7))
+                    .fill(store.accentColor(for: person).opacity(0.7))
                     .frame(width: 14, height: 14)
                 RoundedRectangle(cornerRadius: 3, style: .continuous)
-                    .fill(Color(hex: person.color))
+                    .fill(store.accentColor(for: person))
                     .frame(width: 14, height: 14)
                 Text("多い")
                     .font(.system(.caption2, design: .rounded))
@@ -2657,9 +2979,9 @@ struct LineView: View {
 
     private func heatColor(person: Person, day: LineDay?) -> Color {
         guard let day else { return store.theme.petal }
-        if day.manual || day.total < 30 { return Color(hex: person.color).opacity(0.4) }
-        if day.total < 100 { return Color(hex: person.color).opacity(0.7) }
-        return Color(hex: person.color)
+        if day.manual || day.total < 30 { return store.accentColor(for: person).opacity(0.4) }
+        if day.total < 100 { return store.accentColor(for: person).opacity(0.7) }
+        return store.accentColor(for: person)
     }
 
     private func monthlyCard(_ person: Person, days: [LineDay]) -> some View {
@@ -2677,27 +2999,36 @@ struct LineView: View {
             Text("月ごとのメッセージ数")
                 .font(.system(.subheadline, design: .rounded).weight(.bold))
                 .foregroundStyle(store.theme.text)
-            ForEach(Array(months.enumerated()), id: \.offset) { _, month in
-                HStack(spacing: 10) {
-                    Text(month.label)
-                        .font(.system(.caption, design: .rounded))
-                        .foregroundStyle(store.theme.sub)
-                        .frame(width: 86, alignment: .leading)
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(store.theme.petal)
-                            Capsule()
-                                .fill(Color(hex: person.color))
-                                .frame(width: geo.size.width * CGFloat(month.total) / CGFloat(maxTotal))
+            GeometryReader { geo in
+                let stepX = months.count > 1 ? (geo.size.width - 28) / CGFloat(months.count - 1) : 0
+                let points: [CGPoint] = months.enumerated().map { idx, month in
+                    CGPoint(x: 14 + CGFloat(idx) * stepX,
+                            y: geo.size.height - 26 - CGFloat(month.total) / CGFloat(maxTotal) * (geo.size.height - 46))
+                }
+                ZStack {
+                    Path { path in
+                        for (idx, point) in points.enumerated() {
+                            if idx == 0 { path.move(to: point) } else { path.addLine(to: point) }
                         }
                     }
-                    .frame(height: 8)
-                    Text("\(month.total)")
-                        .font(.system(.caption, design: .rounded).weight(.semibold))
-                        .foregroundStyle(store.theme.text)
-                        .frame(width: 48, alignment: .trailing)
+                    .stroke(store.accentColor(for: person), style: StrokeStyle(lineWidth: 2.4, lineJoin: .round))
+                    ForEach(Array(months.enumerated()), id: \.offset) { idx, month in
+                        Circle()
+                            .fill(store.accentColor(for: person))
+                            .frame(width: 7, height: 7)
+                            .position(points[idx])
+                        Text("\(month.total)")
+                            .font(.system(.caption2, design: .rounded).weight(.semibold))
+                            .foregroundStyle(store.theme.text)
+                            .position(x: points[idx].x, y: max(6, points[idx].y - 13))
+                        Text(String(month.label.split(separator: "年").last ?? ""))
+                            .font(.system(.caption2, design: .rounded))
+                            .foregroundStyle(store.theme.sub)
+                            .position(x: points[idx].x, y: geo.size.height - 8)
+                    }
                 }
             }
+            .frame(height: 130)
         }
         .padding(16)
         .cardStyle()
@@ -2718,7 +3049,7 @@ struct LineView: View {
                     GeometryReader { geo in
                         HStack(spacing: 2) {
                             Rectangle()
-                                .fill(Color(hex: person.color))
+                                .fill(store.accentColor(for: person))
                                 .frame(width: geo.size.width * CGFloat(mine) / CGFloat(max(1, total)))
                             Rectangle()
                                 .fill(store.theme.blush)
@@ -2739,6 +3070,613 @@ struct LineView: View {
                 .cardStyle()
             }
         }
+    }
+
+    // MARK: Scores and ratios
+
+    private struct LineMetrics {
+        var hasCat = false
+        var talk = 0
+        var tension = 0
+        var reply = 0
+        var care = 0
+        var total = 0
+        var talkShare = 0.5
+        var tensionShare = 0.5
+        var replyShare = 0.5
+        var careShare = 0.5
+        var avgReplyM = 0.0
+        var avgReplyT = 0.0
+        var cats: [(label: String, mine: Int, theirs: Int)] = []
+    }
+
+    private func lineMetrics(days: [LineDay]) -> LineMetrics {
+        var m = LineMetrics()
+        let sum: (KeyPath<LineDay, Int>) -> Int = { kp in days.reduce(0) { $0 + $1[keyPath: kp] } }
+        let mine = sum(\.mine), theirs = sum(\.theirs), total = mine + theirs
+        let stampM = sum(\.stampM), stampT = sum(\.stampT)
+        let photoM = sum(\.photoM), photoT = sum(\.photoT)
+        let videoM = sum(\.videoM), videoT = sum(\.videoT)
+        let callM = sum(\.callM), callT = sum(\.callT)
+        let charsM = sum(\.charsM), charsT = sum(\.charsT)
+        let careM = sum(\.careM), careT = sum(\.careT)
+        let textM = max(0, mine - stampM - photoM - videoM - callM)
+        let textT = max(0, theirs - stampT - photoT - videoT - callT)
+        m.hasCat = charsM + charsT > 0
+        m.cats = [
+            ("テキスト", textM, textT),
+            ("スタンプ", stampM, stampT),
+            ("写真", photoM, photoT),
+            ("動画", videoM, videoT),
+            ("通話", callM, callT),
+            ("質問", sum(\.questionM), sum(\.questionT)),
+            ("提案", sum(\.suggestM), sum(\.suggestT)),
+            ("感情表現", sum(\.emotionM), sum(\.emotionT)),
+            ("思いやりの言葉", careM, careT)
+        ]
+        guard total > 0 else { return m }
+        m.talkShare = Double(mine) / Double(total)
+        m.talk = Int(round(100 - Double(abs(mine - theirs)) / Double(total) * 100))
+        let talkedDays = max(1, days.filter { $0.total > 0 }.count)
+        let msgsPerDay = Double(total) / Double(talkedDays)
+        let charsPerMsg = Double(charsM + charsT) / Double(max(1, textM + textT))
+        m.tension = max(0, min(100, Int(msgsPerDay * 0.35 + charsPerMsg * 2.2)))
+        let cpmM = textM > 0 ? Double(charsM) / Double(textM) : 0
+        let cpmT = textT > 0 ? Double(charsT) / Double(textT) : 0
+        if cpmM + cpmT > 0 { m.tensionShare = cpmM / (cpmM + cpmT) }
+        let cntM = sum(\.replyCntM), cntT = sum(\.replyCntT)
+        if cntM > 0 && cntT > 0 {
+            m.avgReplyM = Double(sum(\.replySecM)) / Double(cntM) / 60
+            m.avgReplyT = Double(sum(\.replySecT)) / Double(cntT) / 60
+            let avg = (m.avgReplyM + m.avgReplyT) / 2
+            let speed = max(0, 100 - avg * 5)
+            let balance = (1 - abs(m.avgReplyM - m.avgReplyT) / max(1, m.avgReplyM + m.avgReplyT)) * 100
+            m.reply = Int((speed + balance) / 2)
+            m.replyShare = m.avgReplyM / max(0.01, m.avgReplyM + m.avgReplyT)
+        }
+        if textM + textT > 0 {
+            let perM = Double(careM) / Double(max(1, textM)) * 1000
+            let perT = Double(careT) / Double(max(1, textT)) * 1000
+            let density = min(100, (perM + perT) / 2 * 8)
+            let balance = (1 - abs(perM - perT) / max(0.01, perM + perT)) * 100
+            m.care = Int((density + balance) / 2)
+            if careM + careT > 0 { m.careShare = Double(careM) / Double(careM + careT) }
+        }
+        m.total = (m.talk + m.tension + m.reply + m.care) / 4
+        return m
+    }
+
+    private func scoreRating(_ score: Int) -> String {
+        if score >= 80 { return "とても良い" }
+        if score >= 65 { return "良い" }
+        if score >= 50 { return "ふつう" }
+        return "あと少し"
+    }
+
+    private func scoreCard(_ person: Person, days: [LineDay]) -> some View {
+        let m = lineMetrics(days: days)
+        return Group {
+            if m.hasCat {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("バランススコア")
+                        .font(.system(.subheadline, design: .rounded).weight(.bold))
+                        .foregroundStyle(store.theme.text)
+                    HStack(alignment: .top, spacing: 16) {
+                        VStack(spacing: 0) {
+                            HStack(alignment: .lastTextBaseline, spacing: 2) {
+                                Text("\(m.total)")
+                                    .font(.system(size: 44, weight: .bold, design: .rounded))
+                                    .foregroundStyle(store.accentColor(for: person))
+                                Text("点")
+                                    .font(.system(.subheadline, design: .rounded).weight(.bold))
+                                    .foregroundStyle(store.theme.sub)
+                            }
+                            Text("総合")
+                                .font(.system(.caption, design: .rounded))
+                                .foregroundStyle(store.theme.muted)
+                        }
+                        VStack(spacing: 7) {
+                            scoreBar("トーク量", m.talk, person)
+                            scoreBar("会話テンション", m.tension, person)
+                            scoreBar("返信ペース", m.reply, person)
+                            scoreBar("思いやり度", m.care, person)
+                        }
+                    }
+                    HStack(spacing: 0) {
+                        scoreCell("トーク量", m.talk)
+                        scoreCell("会話テンション", m.tension)
+                        scoreCell("返信ペース", m.reply)
+                        scoreCell("思いやり度", m.care)
+                    }
+                    Text("トーク量は送り合った件数のバランス、会話テンションは1日の件数と文章の長さ、返信ペースは返事までの時間（あなた平均\(replyText(m.avgReplyM))／\(person.name)平均\(replyText(m.avgReplyT))）、思いやり度は「ありがとう」「嬉しい」などの言葉の割合から計算しています")
+                        .font(.system(.caption2, design: .rounded))
+                        .foregroundStyle(store.theme.muted)
+                }
+                .padding(16)
+                .cardStyle()
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("バランススコア")
+                        .font(.system(.subheadline, design: .rounded).weight(.bold))
+                        .foregroundStyle(store.theme.text)
+                    Text("カテゴリ別の解析には、もう一度トーク履歴を取り込んでください（下の「取り込み」から同じファイルを選ぶだけです）。スタンプ・写真・質問などの内訳と返信ペースが記録されて、スコアが出るようになります")
+                        .font(.system(.caption, design: .rounded))
+                        .foregroundStyle(store.theme.sub)
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .cardStyle()
+            }
+        }
+    }
+
+    private func replyText(_ minutes: Double) -> String {
+        if minutes <= 0 { return "—" }
+        if minutes < 60 { return "\(Int(round(minutes)))分" }
+        return String(format: "%.1f時間", minutes / 60)
+    }
+
+    private func scoreBar(_ label: String, _ score: Int, _ person: Person) -> some View {
+        HStack(spacing: 8) {
+            Text(label)
+                .font(.system(.caption2, design: .rounded))
+                .foregroundStyle(store.theme.sub)
+                .frame(width: 76, alignment: .trailing)
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(store.theme.petal)
+                    Capsule()
+                        .fill(store.accentColor(for: person))
+                        .frame(width: geo.size.width * CGFloat(score) / 100)
+                }
+            }
+            .frame(height: 8)
+            Text("\(score)")
+                .font(.system(.caption, design: .rounded).weight(.semibold))
+                .foregroundStyle(store.theme.text)
+                .frame(width: 26, alignment: .trailing)
+        }
+    }
+
+    private func scoreCell(_ label: String, _ score: Int) -> some View {
+        VStack(spacing: 2) {
+            Text(label)
+                .font(.system(.caption2, design: .rounded))
+                .foregroundStyle(store.theme.sub)
+                .multilineTextAlignment(.center)
+            Text("\(score)")
+                .font(.system(.title3, design: .rounded).weight(.bold))
+                .foregroundStyle(store.theme.text)
+            Text(scoreRating(score))
+                .font(.system(.caption2, design: .rounded))
+                .foregroundStyle(store.theme.muted)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func ratioCard(_ person: Person, days: [LineDay]) -> some View {
+        let m = lineMetrics(days: days)
+        return Group {
+            if m.hasCat {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("やりとりの割合")
+                        .font(.system(.subheadline, design: .rounded).weight(.bold))
+                        .foregroundStyle(store.theme.text)
+                    ForEach(m.cats.filter { $0.mine + $0.theirs > 0 }, id: \.label) { cat in
+                        ratioRow(person, label: cat.label, mine: cat.mine, theirs: cat.theirs)
+                    }
+                }
+                .padding(16)
+                .cardStyle()
+            }
+        }
+    }
+
+    private func ratioRow(_ person: Person, label: String, mine: Int, theirs: Int) -> some View {
+        let total = max(1, mine + theirs)
+        let myPct = mine * 100 / total
+        let diff = abs(myPct - (100 - myPct))
+        let comment: String = {
+            if diff < 10 { return "お互いほぼ同じ比率です" }
+            if mine > theirs { return diff >= 30 ? "あなたの方がかなり多いです" : "あなたの方がやや多めです" }
+            return diff >= 30 ? "相手の方がかなり多いです" : "相手の方がやや多めです"
+        }()
+        return VStack(spacing: 6) {
+            Text(label)
+                .font(.system(.subheadline, design: .rounded).weight(.bold))
+                .foregroundStyle(store.theme.text)
+            HStack(spacing: 10) {
+                VStack(spacing: 1) {
+                    Text("自分")
+                        .font(.system(.caption2, design: .rounded))
+                        .foregroundStyle(store.theme.sub)
+                    Text("\(myPct)%")
+                        .font(.system(.title3, design: .rounded).weight(.bold))
+                        .foregroundStyle(store.accentColor(for: person))
+                    Text("\(mine)回")
+                        .font(.system(.caption2, design: .rounded))
+                        .foregroundStyle(store.theme.muted)
+                }
+                .frame(maxWidth: .infinity)
+                ZStack {
+                    Circle()
+                        .stroke(store.theme.petal, lineWidth: 9)
+                    Circle()
+                        .trim(from: 0, to: CGFloat(mine) / CGFloat(total))
+                        .stroke(store.accentColor(for: person), style: StrokeStyle(lineWidth: 9, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                }
+                .frame(width: 58, height: 58)
+                VStack(spacing: 1) {
+                    Text(person.name)
+                        .font(.system(.caption2, design: .rounded))
+                        .foregroundStyle(store.theme.sub)
+                    Text("\(100 - myPct)%")
+                        .font(.system(.title3, design: .rounded).weight(.bold))
+                        .foregroundStyle(Color(hex: "#5ea9c9"))
+                    Text("\(theirs)回")
+                        .font(.system(.caption2, design: .rounded))
+                        .foregroundStyle(store.theme.muted)
+                }
+                .frame(maxWidth: .infinity)
+            }
+            Text(comment)
+                .font(.system(.caption2, design: .rounded))
+                .foregroundStyle(store.theme.muted)
+            Divider()
+        }
+    }
+
+    private func typeBalanceCard(_ person: Person, days: [LineDay]) -> some View {
+        let m = lineMetrics(days: days)
+        return Group {
+            if m.hasCat {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("二人のバランス")
+                        .font(.system(.subheadline, design: .rounded).weight(.bold))
+                        .foregroundStyle(store.theme.text)
+                    HStack(spacing: 0) {
+                        balanceRatingCell("トーク量", m.talk)
+                        balanceRatingCell("会話テンション", m.tension)
+                        balanceRatingCell("返信ペース", m.reply)
+                        balanceRatingCell("思いやり度", m.care)
+                    }
+                    markerRow("トーク量", share: m.talkShare, person)
+                    markerRow("会話テンション", share: m.tensionShare, person)
+                    markerRow("返信ペース", share: m.replyShare, person)
+                    markerRow("思いやり度", share: m.careShare, person)
+                    Text("マーカーが中央に近いほどバランスが取れています。返信ペースは左ほどあなたの返信が速く、右ほど相手の返信が速いことを表します")
+                        .font(.system(.caption2, design: .rounded))
+                        .foregroundStyle(store.theme.muted)
+                }
+                .padding(16)
+                .cardStyle()
+            }
+        }
+    }
+
+    private func balanceRatingCell(_ label: String, _ score: Int) -> some View {
+        VStack(spacing: 2) {
+            Text(label)
+                .font(.system(.caption2, design: .rounded))
+                .foregroundStyle(store.theme.sub)
+                .multilineTextAlignment(.center)
+            Text(scoreRating(score))
+                .font(.system(.subheadline, design: .rounded).weight(.bold))
+                .foregroundStyle(store.theme.text)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func markerRow(_ label: String, share: Double, _ person: Person) -> some View {
+        HStack(spacing: 10) {
+            Text(label)
+                .font(.system(.caption, design: .rounded))
+                .foregroundStyle(store.theme.text)
+                .frame(width: 86, alignment: .leading)
+            VStack(spacing: 2) {
+                HStack {
+                    Text("自分")
+                        .font(.system(.caption2, design: .rounded))
+                        .foregroundStyle(store.theme.muted)
+                    Spacer()
+                    Text("相手")
+                        .font(.system(.caption2, design: .rounded))
+                        .foregroundStyle(store.theme.muted)
+                }
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(LinearGradient(colors: [Color(hex: "#8ec9e8"), store.accentColor(for: person)], startPoint: .leading, endPoint: .trailing))
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .fill(Color.white)
+                            .frame(width: 10, height: 22)
+                            .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(store.theme.deep.opacity(0.5), lineWidth: 1))
+                            .offset(x: max(0, min(geo.size.width - 10, CGFloat(share) * geo.size.width - 5)))
+                    }
+                }
+                .frame(height: 16)
+            }
+        }
+    }
+
+    // MARK: AI analysis
+
+    private func monthLabelJP(_ key: String) -> String {
+        let parts = key.split(separator: "-")
+        guard parts.count == 2, let month = Int(parts[1]) else { return key }
+        return "\(parts[0])年\(month)月"
+    }
+
+    private func aiTypeCard(_ person: Person, ai: LineAIResult) -> some View {
+        Group {
+            if !ai.future.isEmpty || !ai.values.isEmpty || !ai.play.isEmpty || !ai.action.isEmpty {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("AIタイプ診断")
+                        .font(.system(.subheadline, design: .rounded).weight(.bold))
+                        .foregroundStyle(store.theme.text)
+                    if !ai.future.isEmpty { aiTextBlock("2人の未来", ai.future) }
+                    if !ai.values.isEmpty { aiTextBlock("2人に共通している価値観", ai.values) }
+                    if !ai.play.isEmpty { aiTextBlock("2人に共通している遊び", ai.play) }
+                    if !ai.action.isEmpty { aiTextBlock("次のアクション", ai.action) }
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .cardStyle()
+            }
+        }
+    }
+
+    private func aiTextBlock(_ title: String, _ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title)
+                .font(.system(.subheadline, design: .rounded).weight(.bold))
+                .foregroundStyle(store.theme.deep)
+            Text(text)
+                .font(.system(.subheadline, design: .rounded))
+                .foregroundStyle(store.theme.text)
+        }
+    }
+
+    private func aiSummaryCard(_ person: Person, ai: LineAIResult) -> some View {
+        Group {
+            if !ai.monthSummaries.isEmpty {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("AI月ごとサマリ")
+                        .font(.system(.subheadline, design: .rounded).weight(.bold))
+                        .foregroundStyle(store.theme.text)
+                    ForEach(ai.monthSummaries.keys.sorted(), id: \.self) { month in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(monthLabelJP(month))
+                                .font(.system(.caption, design: .rounded).weight(.bold))
+                                .foregroundStyle(store.theme.deep)
+                            Text(ai.monthSummaries[month] ?? "")
+                                .font(.system(.subheadline, design: .rounded))
+                                .foregroundStyle(store.theme.text)
+                        }
+                        if month != ai.monthSummaries.keys.sorted().last { Divider() }
+                    }
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .cardStyle()
+            }
+        }
+    }
+
+    private func aiAnalysisCard(_ person: Person) -> some View {
+        let existing = store.lineAIResult(for: person.id)
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("AI解析")
+                .font(.system(.subheadline, design: .rounded).weight(.bold))
+                .foregroundStyle(store.theme.text)
+            Text("トーク履歴のファイルを選ぶと、AIが月ごとの会話のまとめと、2人の未来・共通の価値観・共通の遊び・次のアクションを作ります。会話の本文はGoogleに送信されますが、アプリ内には保存されません（保存されるのは作られた文章だけです）")
+                .font(.system(.caption, design: .rounded))
+                .foregroundStyle(store.theme.sub)
+            if aiRunning {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text(aiStatus)
+                        .font(.system(.caption, design: .rounded))
+                        .foregroundStyle(store.theme.sub)
+                }
+            } else {
+                Button {
+                    showAIImporter = true
+                } label: {
+                    Text(existing == nil ? "トーク履歴を選んでAI解析" : "もう一度AI解析する")
+                        .font(.system(.subheadline, design: .rounded).weight(.bold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 11)
+                        .background(store.accentColor(for: person), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                if let existing, !existing.updatedAt.isEmpty {
+                    Text("最終解析：\(existing.updatedAt)／モデル：\(store.data.settings.lineAiModel)")
+                        .font(.system(.caption2, design: .rounded))
+                        .foregroundStyle(store.theme.muted)
+                }
+                if store.data.settings.aiKey.isEmpty {
+                    Text("先に設定でGeminiのAPIキーを入れてください")
+                        .font(.system(.caption, design: .rounded))
+                        .foregroundStyle(store.theme.deep)
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cardStyle()
+    }
+
+    private func aiChatCard(_ person: Person, days: [LineDay]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("AIに聞く")
+                .font(.system(.subheadline, design: .rounded).weight(.bold))
+                .foregroundStyle(store.theme.text)
+            Text("これまでの記録とAI解析の結果をもとに答えます")
+                .font(.system(.caption, design: .rounded))
+                .foregroundStyle(store.theme.sub)
+            ForEach(Array(chatLog.enumerated()), id: \.offset) { _, item in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(item.q)
+                        .font(.system(.subheadline, design: .rounded).weight(.bold))
+                        .foregroundStyle(store.theme.deep)
+                    Text(item.a)
+                        .font(.system(.subheadline, design: .rounded))
+                        .foregroundStyle(store.theme.text)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(store.theme.petal.opacity(0.5), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            HStack(spacing: 8) {
+                TextField("例：最近の2人の雰囲気は？", text: $chatQuestion)
+                    .font(.system(.subheadline, design: .rounded))
+                    .textFieldStyle(.roundedBorder)
+                Button {
+                    askChat(person, days: days)
+                } label: {
+                    if chatBusy {
+                        ProgressView()
+                    } else {
+                        Text("聞く")
+                            .font(.system(.subheadline, design: .rounded).weight(.bold))
+                    }
+                }
+                .disabled(chatBusy || chatQuestion.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cardStyle()
+    }
+
+    private func askChat(_ person: Person, days: [LineDay]) {
+        let question = chatQuestion.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !question.isEmpty, !chatBusy else { return }
+        if store.data.settings.aiKey.isEmpty {
+            alertText = "設定でGeminiのAPIキーを入れてから使ってください"
+            return
+        }
+        chatQuestion = ""
+        chatBusy = true
+        let key = store.data.settings.aiKey
+        let model = store.data.settings.lineAiModel
+        let m = lineMetrics(days: days)
+        let streak = store.lineStreak(for: person.id)
+        var context = """
+        相手の名前は\(person.name)。LINEの記録：話した日 \(days.filter { $0.total > 0 }.count)日、合計\(days.reduce(0) { $0 + $1.total })件、連続記録 \(streak)日。
+        バランススコア：トーク量\(m.talk)、会話テンション\(m.tension)、返信ペース\(m.reply)、思いやり度\(m.care)。
+        """
+        if let ai = store.lineAIResult(for: person.id) {
+            let summaries = ai.monthSummaries.keys.sorted().map { "\(monthLabelJP($0)): \(ai.monthSummaries[$0] ?? "")" }.joined(separator: "\n")
+            if !summaries.isEmpty { context += "\n月ごとサマリ:\n" + summaries }
+            if !ai.future.isEmpty { context += "\n2人の未来: " + ai.future }
+            if !ai.values.isEmpty { context += "\n共通の価値観: " + ai.values }
+        }
+        let system = """
+        あなたは、ユーザーのLINEの記録をもとに答えるアシスタントです。相手の気持ちを断定せず、記録から言える範囲で、やさしく具体的に答えてください。日本語で答えてください。
+
+        【記録】
+        \(context)
+        """
+        var history: [AdviceMessage] = []
+        for item in chatLog.suffix(3) {
+            history.append(AdviceMessage(role: "user", text: item.q))
+            history.append(AdviceMessage(role: "model", text: item.a))
+        }
+        history.append(AdviceMessage(role: "user", text: question))
+        Task {
+            do {
+                let answer = try await GeminiClient.send(apiKey: key, model: model, system: system, history: history, maxTokens: 900)
+                chatLog.append((q: question, a: answer.trimmingCharacters(in: .whitespacesAndNewlines)))
+            } catch {
+                alertText = "AIに聞けませんでした: \(error.localizedDescription)"
+            }
+            chatBusy = false
+        }
+    }
+
+    private func handleAIImport(_ result: Result<URL, Error>, person: Person) {
+        guard case .success(let url) = result else { return }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let raw = try? Data(contentsOf: url),
+              let text = String(data: raw, encoding: .utf8) ?? String(data: raw, encoding: .shiftJIS) else {
+            alertText = "トーク履歴として読み取れませんでした"
+            return
+        }
+        if store.data.settings.aiKey.isEmpty {
+            alertText = "設定でGeminiのAPIキーを入れてから解析してください"
+            return
+        }
+        aiRunning = true
+        let key = store.data.settings.aiKey
+        let model = store.data.settings.lineAiModel
+        let personID = person.id
+        let name = person.name
+        Task {
+            var ai = store.lineAIResult(for: personID) ?? LineAIResult(personId: personID)
+            do {
+                let months = LineImportParser.monthlySamples(text, capPerMonth: 5000)
+                guard !months.isEmpty else {
+                    alertText = "会話の本文が見つかりませんでした"
+                    aiRunning = false
+                    return
+                }
+                let summarySystem = "あなたはLINEの会話履歴を要約するアシスタントです。個人が特定できる固有名詞は出さず、2人の話題と雰囲気をやさしくまとめてください。"
+                for (month, sample) in months {
+                    aiStatus = "\(monthLabelJP(month))の会話をまとめています"
+                    let prompt = "相手の名前は\(name)。以下は\(monthLabelJP(month))のLINEの会話（抜粋）です。この月に2人の間で何が話題になり、どんな雰囲気だったかを、200文字以内の日本語でまとめてください。\n\n\(sample)"
+                    let answer = try await GeminiClient.send(apiKey: key, model: model, system: summarySystem,
+                                                             history: [AdviceMessage(role: "user", text: prompt)], maxTokens: 700)
+                    ai.monthSummaries[month] = answer.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+                aiStatus = "2人のタイプを診断しています"
+                let allLines = months.flatMap { $0.sample.components(separatedBy: "\n") }
+                let overall = LineImportParser.sampleLines(allLines, cap: 12000)
+                let typePrompt = """
+                相手の名前は\(name)。以下は2人のLINEの会話（全期間からの抜粋）です。次の4つを、それぞれ150〜250文字の日本語で、やさしく前向きに書いてください。相手の気持ちを断定する言い方は避けてください。見出しは必ず【未来】【価値観】【遊び】【アクション】の形で付けてください。
+
+                【未来】2人の関係がこの先どう深まっていきそうか
+                【価値観】2人に共通している価値観
+                【遊び】2人に共通している遊びや楽しみ方
+                【アクション】来月やってみると良いこと
+
+                会話:
+                \(overall)
+                """
+                let typeAnswer = try await GeminiClient.send(apiKey: key, model: model, system: summarySystem,
+                                                             history: [AdviceMessage(role: "user", text: typePrompt)], maxTokens: 1800)
+                ai.future = aiSection(typeAnswer, "未来")
+                ai.values = aiSection(typeAnswer, "価値観")
+                ai.play = aiSection(typeAnswer, "遊び")
+                ai.action = aiSection(typeAnswer, "アクション")
+                if ai.future.isEmpty && ai.values.isEmpty && ai.play.isEmpty && ai.action.isEmpty {
+                    ai.future = typeAnswer.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+                let formatter = DateFormatter()
+                formatter.locale = Locale(identifier: "ja_JP")
+                formatter.dateFormat = "yyyy/M/d HH:mm"
+                ai.updatedAt = formatter.string(from: Date())
+                store.saveLineAIResult(ai)
+                aiStatus = ""
+                alertText = "AI解析が終わりました"
+            } catch {
+                alertText = "AI解析に失敗しました: \(error.localizedDescription)"
+            }
+            aiRunning = false
+        }
+    }
+
+    private func aiSection(_ text: String, _ key: String) -> String {
+        guard let start = text.range(of: "【\(key)】") else { return "" }
+        let rest = text[start.upperBound...]
+        if let end = rest.range(of: "【") {
+            return String(rest[..<end.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return rest.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private func missingCard(_ person: Person) -> some View {
@@ -2762,6 +3700,7 @@ struct LineView: View {
             }
         }
         .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .cardStyle()
     }
 
@@ -2796,7 +3735,7 @@ struct LineView: View {
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
-                        .background(Color(hex: person.color), in: Capsule())
+                        .background(store.accentColor(for: person), in: Capsule())
                 }
                 .buttonStyle(.plain)
             }
@@ -2824,7 +3763,7 @@ struct LineView: View {
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 10)
-                    .background(Color(hex: person.color), in: Capsule())
+                    .background(store.accentColor(for: person), in: Capsule())
             }
             .buttonStyle(.plain)
         }
@@ -2915,7 +3854,7 @@ struct StatsView: View {
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 HStack(spacing: 7) {
-                    Circle().fill(Color(hex: person.color)).frame(width: 8, height: 8)
+                    Circle().fill(store.accentColor(for: person)).frame(width: 8, height: 8)
                     Text(person.name)
                         .font(.system(.headline, design: .rounded))
                         .foregroundStyle(store.theme.text)
@@ -2972,7 +3911,7 @@ struct StatsView: View {
             }
 
             if entries.count > 1 {
-                Sparkline(entries: entries, color: Color(hex: person.color))
+                Sparkline(entries: entries, color: store.accentColor(for: person))
                     .frame(height: 56)
             }
         }
@@ -3157,7 +4096,7 @@ struct DashView: View {
     private func startLiveActivity() {
         guard let person = store.data.persons.first else { return }
         let days = DateKit.daysSince(person.since)
-        let attributes = DaysActivityAttributes(personName: person.name, colorHex: person.color)
+        let attributes = DaysActivityAttributes(personName: person.name, colorHex: store.accentHex(for: person))
         let content = ActivityContent(
             state: DaysActivityAttributes.ContentState(days: days, milestoneText: CalendarStore.nextMilestoneText(days, step: store.data.settings.mileStep)),
             staleDate: Calendar.current.startOfDay(for: Date()).addingTimeInterval(24 * 3600)
@@ -3884,6 +4823,7 @@ struct SettingsView: View {
     @State private var pendingBackup: BackupFile?
     @State private var showImportConfirm = false
     @State private var alertText: String?
+    @State private var customDraft = Color(hex: "#e8698a")
 
     var body: some View {
         NavigationStack {
@@ -3912,6 +4852,9 @@ struct SettingsView: View {
             }
             .fileImporter(isPresented: $showImporter, allowedContentTypes: [.json]) { result in
                 handleImport(result)
+            }
+            .onAppear {
+                customDraft = Color(hex: store.customColorHex)
             }
             .confirmationDialog(
                 "バックアップを読み込みますか？",
@@ -3963,13 +4906,75 @@ struct SettingsView: View {
                     .buttonStyle(.plain)
                 }
             }
-            if store.themeKey == .custom {
-                ColorPicker("好きな色を選ぶ", selection: Binding(
-                    get: { Color(hex: store.customColorHex) },
-                    set: { store.setCustomColor($0.hexString) }
-                ), supportsOpacity: false)
+            customColorsRow
+            VStack(alignment: .leading, spacing: 8) {
+                Text("好きな人のカラー")
+                    .font(.system(.subheadline, design: .rounded).weight(.bold))
+                    .foregroundStyle(store.theme.text)
+                Picker("好きな人のカラー", selection: Binding(
+                    get: { store.data.settings.personColorMode },
+                    set: { value in store.updateSettings { $0.personColorMode = value } }
+                )) {
+                    Text("テーマに合わせる").tag("theme")
+                    Text("個別の色").tag("own")
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                Text("テーマに合わせる（標準）では、ドットやグラフなどの色がテーマカラーで統一されます。個別の色では、その人に設定した色が使われます")
+                    .font(.system(.caption, design: .rounded))
+                    .foregroundStyle(store.theme.muted)
             }
+            .padding(.vertical, 4)
         }
+    }
+
+    private var customColorsRow: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("カスタムカラー")
+                .font(.system(.subheadline, design: .rounded).weight(.bold))
+                .foregroundStyle(store.theme.text)
+            if !store.customColors.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(store.customColors, id: \.self) { hex in
+                            let selected = store.themeKey == .custom && store.customColorHex.lowercased() == hex.lowercased()
+                            Button {
+                                store.applyCustomColor(hex)
+                            } label: {
+                                Circle()
+                                    .fill(Color(hex: hex))
+                                    .frame(width: 30, height: 30)
+                                    .overlay(
+                                        Circle().strokeBorder(store.theme.deep, lineWidth: selected ? 2.4 : 0)
+                                            .padding(-4)
+                                    )
+                                    .padding(4)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            HStack(spacing: 12) {
+                ColorPicker("新しい色", selection: $customDraft, supportsOpacity: false)
+                    .font(.system(.subheadline, design: .rounded))
+                Spacer()
+                Button("追加") {
+                    store.addCustomColor(customDraft.hexString)
+                }
+                .font(.system(.subheadline, design: .rounded).weight(.bold))
+            }
+            if store.themeKey == .custom {
+                Button("選択中のカスタムカラーを削除", role: .destructive) {
+                    store.removeCustomColor(store.customColorHex)
+                }
+                .font(.system(.subheadline, design: .rounded))
+            }
+            Text("色を選んで「追加」を押すと保存されます。保存した色の丸を押すと、その色がテーマになります")
+                .font(.system(.caption, design: .rounded))
+                .foregroundStyle(store.theme.muted)
+        }
+        .padding(.vertical, 4)
     }
 
     // Display
@@ -4154,12 +5159,19 @@ struct SettingsView: View {
             .font(.system(.subheadline, design: .rounded))
             .autocorrectionDisabled()
             .textInputAutocapitalization(.never)
+            TextField("LINE解析用モデル名（軽量）", text: Binding(
+                get: { store.data.settings.lineAiModel },
+                set: { value in store.updateSettings { $0.lineAiModel = value.trimmingCharacters(in: .whitespaces) } }
+            ))
+            .font(.system(.subheadline, design: .rounded))
+            .autocorrectionDisabled()
+            .textInputAutocapitalization(.never)
             Link("Google AI Studioで無料キーを取る", destination: URL(string: "https://aistudio.google.com/apikey")!)
                 .font(.system(.subheadline, design: .rounded))
         } header: {
             Text("AI相談（Gemini）")
         } footer: {
-            Text("「相談」タブの恋愛相談に使います。キーは無料で取得できます。相談の内容はGoogleのサーバーに送られるので、住所などの個人情報は書かないでください。モデルが終了したというエラーが出たら、案内された新しいモデル名を「モデル名」の欄に書き換えれば直ります。")
+            Text("「相談」タブの恋愛相談に使います。キーは無料で取得できます。相談の内容はGoogleのサーバーに送られるので、住所などの個人情報は書かないでください。モデルが終了したというエラーが出たら、案内された新しいモデル名を「モデル名」の欄に書き換えれば直ります。LINE解析用は月ごとに何回も呼ぶので、軽量で回数を多く使えるモデルがおすすめです。")
         }
     }
 
@@ -4736,7 +5748,7 @@ struct AdviceView: View {
 enum GeminiClient {
     static let defaultModel = "gemini-3.8-flash"
 
-    static func send(apiKey: String, model: String, system: String, history: [AdviceMessage]) async throws -> String {
+    static func send(apiKey: String, model: String, system: String, history: [AdviceMessage], maxTokens: Int = 1200) async throws -> String {
         let trimmed = model.trimmingCharacters(in: .whitespacesAndNewlines)
         let modelName = trimmed.isEmpty ? defaultModel : trimmed
         guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(modelName):generateContent") else {
@@ -4750,7 +5762,7 @@ enum GeminiClient {
         let body: [String: Any] = [
             "system_instruction": ["parts": [["text": system]]],
             "contents": contents,
-            "generationConfig": ["temperature": 0.85, "maxOutputTokens": 1200]
+            "generationConfig": ["temperature": 0.85, "maxOutputTokens": maxTokens]
         ]
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
         var lastMessage = "応答を読み取れませんでした"

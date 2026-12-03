@@ -172,6 +172,12 @@ struct DaysWidgetView: View {
                     .foregroundStyle(colorFromHex(person.color))
                     .lineLimit(1)
             }
+            if person.lineStreak > 0 {
+                Text(person.lineToday ? "LINE \(person.lineStreak)日連続・今日も話した" : "LINE \(person.lineStreak)日連続・今日はまだ")
+                    .font(.system(.caption2, design: .rounded).weight(.semibold))
+                    .foregroundStyle(colorFromHex(person.color))
+                    .lineLimit(1)
+            }
             if let phrase = todayPhrase {
                 Text("「\(phrase)」")
                     .font(.system(.caption2, design: .rounded).weight(.semibold))

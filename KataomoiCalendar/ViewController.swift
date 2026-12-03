@@ -248,6 +248,47 @@ struct Entry: Identifiable, Codable, Hashable {
     }
 }
 
+// One day of LINE talk with a person. Only counts are stored - never the
+// message text itself - so an imported talk history stays small and private.
+struct LineDay: Codable, Identifiable, Equatable, Hashable {
+    var personId: String
+    var date: String
+    var total: Int = 0
+    var mine: Int = 0
+    var theirs: Int = 0
+    var firstMine: Bool? = nil
+    var lastMine: Bool? = nil
+    var manual: Bool = false
+    /// The best / happiest thing talked about on LINE that day, written by hand.
+    var note: String = ""
+
+    var id: String { personId + "|" + date }
+
+    init(personId: String, date: String, total: Int = 0, mine: Int = 0, theirs: Int = 0,
+         firstMine: Bool? = nil, lastMine: Bool? = nil, manual: Bool = false, note: String = "") {
+        self.personId = personId; self.date = date
+        self.total = total; self.mine = mine; self.theirs = theirs
+        self.firstMine = firstMine; self.lastMine = lastMine; self.manual = manual; self.note = note
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case personId, date, total, mine, theirs, firstMine, lastMine, manual, note
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        personId = try c.decodeIfPresent(String.self, forKey: .personId) ?? ""
+        date = try c.decodeIfPresent(String.self, forKey: .date) ?? DateKit.todayString()
+        total = try c.decodeIfPresent(Int.self, forKey: .total) ?? 0
+        mine = try c.decodeIfPresent(Int.self, forKey: .mine) ?? 0
+        theirs = try c.decodeIfPresent(Int.self, forKey: .theirs) ?? 0
+        firstMine = try c.decodeIfPresent(Bool.self, forKey: .firstMine)
+        lastMine = try c.decodeIfPresent(Bool.self, forKey: .lastMine)
+        manual = try c.decodeIfPresent(Bool.self, forKey: .manual) ?? false
+        note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
+    }
+}
+
 struct AppSettings: Codable, Hashable {
     var icons: Bool = true
     var celebrate: Bool = true
@@ -327,11 +368,12 @@ struct CalendarData: Codable {
     var settings: AppSettings = AppSettings()
     var todos: [TodoItem] = []
     var phrases: [PhraseItem] = []
+    var lineDays: [LineDay] = []
 
-    private enum CodingKeys: String, CodingKey { case persons, entries, settings, todos, phrases }
+    private enum CodingKeys: String, CodingKey { case persons, entries, settings, todos, phrases, lineDays }
 
-    init(persons: [Person] = [], entries: [Entry] = [], settings: AppSettings = AppSettings(), todos: [TodoItem] = [], phrases: [PhraseItem] = []) {
-        self.persons = persons; self.entries = entries; self.settings = settings; self.todos = todos; self.phrases = phrases
+    init(persons: [Person] = [], entries: [Entry] = [], settings: AppSettings = AppSettings(), todos: [TodoItem] = [], phrases: [PhraseItem] = [], lineDays: [LineDay] = []) {
+        self.persons = persons; self.entries = entries; self.settings = settings; self.todos = todos; self.phrases = phrases; self.lineDays = lineDays
     }
 
     init(from decoder: Decoder) throws {
@@ -341,6 +383,7 @@ struct CalendarData: Codable {
         settings = try c.decodeIfPresent(AppSettings.self, forKey: .settings) ?? AppSettings()
         todos = try c.decodeIfPresent([TodoItem].self, forKey: .todos) ?? []
         phrases = try c.decodeIfPresent([PhraseItem].self, forKey: .phrases) ?? []
+        lineDays = try c.decodeIfPresent([LineDay].self, forKey: .lineDays) ?? []
     }
 }
 
@@ -354,6 +397,7 @@ struct BackupFile: Codable {
     var settings: AppSettings?
     var todos: [TodoItem]?
     var phrases: [PhraseItem]?
+    var lineDays: [LineDay]?
 }
 
 // MARK: - Themes
@@ -560,7 +604,11 @@ final class CalendarStore: ObservableObject {
 
     private func writeWidgetSnapshot() {
         let snapshot = WidgetSnapshot(
-            persons: data.persons.map { .init(name: $0.name, since: $0.since, color: $0.color, rel: $0.rel ?? "片思い", birthday: $0.birthday) },
+            persons: data.persons.map { p in
+                .init(name: p.name, since: p.since, color: p.color, rel: p.rel ?? "片思い", birthday: p.birthday,
+                      lineStreak: self.lineStreak(for: p.id),
+                      lineToday: self.lineDay(for: p.id, on: DateKit.todayString()) != nil)
+            },
             todos: data.todos.map { .init(text: $0.text, done: $0.done) },
             phrases: data.phrases.map { $0.text },
             updatedAt: DateKit.todayString(),
@@ -647,6 +695,7 @@ final class CalendarStore: ObservableObject {
 
     func deletePerson(_ id: String) {
         data.entries.removeAll { $0.personId == id }
+        data.lineDays.removeAll { $0.personId == id }
         data.persons.removeAll { $0.id == id }
         if calendarPersonID == id { calendarPersonID = data.persons.first?.id }
         save()
@@ -680,6 +729,123 @@ final class CalendarStore: ObservableObject {
         var p = sample
         if p.mutual == nil { p.mutual = DateKit.todayString() }
         celebration = Celebration(person: p, isPreview: true)
+    }
+
+    // MARK: LINE records
+
+    func lineDays(for personID: String) -> [LineDay] {
+        data.lineDays.filter { $0.personId == personID }.sorted { $0.date < $1.date }
+    }
+
+    func lineDay(for personID: String, on date: String) -> LineDay? {
+        data.lineDays.first { $0.personId == personID && $0.date == date }
+    }
+
+    func lineTalkedDates(for personID: String) -> Set<String> {
+        Set(data.lineDays.filter { $0.personId == personID }.map { $0.date })
+    }
+
+    /// Consecutive LINE days ending today - or yesterday, while today is
+    /// still in progress and no message has been exchanged yet.
+    func lineStreak(for personID: String) -> Int {
+        let dates = lineTalkedDates(for: personID)
+        var cursor = Calendar.current.startOfDay(for: Date())
+        if !dates.contains(DateKit.string(from: cursor)) {
+            cursor = Calendar.current.date(byAdding: .day, value: -1, to: cursor) ?? cursor
+        }
+        var count = 0
+        while dates.contains(DateKit.string(from: cursor)) {
+            count += 1
+            cursor = Calendar.current.date(byAdding: .day, value: -1, to: cursor) ?? cursor
+        }
+        return count
+    }
+
+    func lineLongestStreak(for personID: String) -> Int {
+        let dates = lineTalkedDates(for: personID).sorted()
+        guard let first = dates.first else { return 0 }
+        var best = 1
+        var run = 1
+        var prev = DateKit.date(from: first) ?? Date()
+        for s in dates.dropFirst() {
+            guard let d = DateKit.date(from: s) else { continue }
+            let diff = Calendar.current.dateComponents([.day], from: prev, to: d).day ?? 0
+            run = diff == 1 ? run + 1 : 1
+            best = max(best, run)
+            prev = d
+        }
+        return best
+    }
+
+    /// Days with no LINE at all, between the first and last talked days.
+    func lineMissingDates(for personID: String) -> [String] {
+        let talked = lineTalkedDates(for: personID)
+        guard let first = talked.min(), let last = talked.max(),
+              var cursor = DateKit.date(from: first), let end = DateKit.date(from: last) else { return [] }
+        var missing: [String] = []
+        while cursor <= end {
+            let key = DateKit.string(from: cursor)
+            if !talked.contains(key) { missing.append(key) }
+            cursor = Calendar.current.date(byAdding: .day, value: 1, to: cursor) ?? end.addingTimeInterval(1)
+        }
+        return missing
+    }
+
+    func lineLongestGap(for personID: String) -> Int {
+        let missing = lineMissingDates(for: personID)
+        var best = 0
+        var run = 0
+        var prev: Date?
+        for s in missing {
+            guard let d = DateKit.date(from: s) else { continue }
+            if let prev, Calendar.current.dateComponents([.day], from: prev, to: d).day == 1 {
+                run += 1
+            } else {
+                run = 1
+            }
+            best = max(best, run)
+            prev = d
+        }
+        return best
+    }
+
+    /// Merge an imported talk history into the stored days. Imported days
+    /// replace whatever was stored for that date; manual-only days the
+    /// import does not cover are kept.
+    func importLineDays(personID: String, days: [LineDay]) {
+        var byDate: [String: LineDay] = [:]
+        for day in data.lineDays where day.personId == personID { byDate[day.date] = day }
+        for day in days { byDate[day.date] = day }
+        data.lineDays.removeAll { $0.personId == personID }
+        data.lineDays.append(contentsOf: byDate.values.sorted { $0.date < $1.date })
+        save()
+    }
+
+    /// Manual record for days with no import: talked (true) adds a
+    /// count-free day, not talked removes a manual day again. Imported
+    /// days are never touched here.
+    func setManualLineDay(personID: String, date: String, talked: Bool) {
+        if talked {
+            guard lineDay(for: personID, on: date) == nil else { return }
+            data.lineDays.append(LineDay(personId: personID, date: date, manual: true))
+        } else {
+            data.lineDays.removeAll { $0.personId == personID && $0.date == date && $0.manual }
+        }
+        save()
+    }
+
+    /// Saves the hand-written "best thing we talked about on LINE" note for
+    /// a day. Writing a note on a day with no record yet also marks that
+    /// day as a talked day, so the calendar alone can keep the streak.
+    func setLineNote(personID: String, date: String, note: String) {
+        if let i = data.lineDays.firstIndex(where: { $0.personId == personID && $0.date == date }) {
+            guard data.lineDays[i].note != note else { return }
+            data.lineDays[i].note = note
+        } else {
+            guard !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            data.lineDays.append(LineDay(personId: personID, date: date, manual: true, note: note))
+        }
+        save()
     }
 
     func streak(for personID: String) -> Int {
@@ -777,7 +943,8 @@ final class CalendarStore: ObservableObject {
                                 exportedAt: ISO8601DateFormatter().string(from: Date()),
                                 theme: themeKey.rawValue,
                                 persons: data.persons, entries: data.entries,
-                                settings: data.settings, todos: data.todos, phrases: data.phrases)
+                                settings: data.settings, todos: data.todos, phrases: data.phrases,
+                                lineDays: data.lineDays)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         let raw = try encoder.encode(backup)
@@ -792,7 +959,8 @@ final class CalendarStore: ObservableObject {
     func importBackup(_ backup: BackupFile, replace: Bool) {
         if replace {
             data = CalendarData(persons: backup.persons, entries: backup.entries,
-                                settings: backup.settings ?? AppSettings(), todos: backup.todos ?? [], phrases: backup.phrases ?? [])
+                                settings: backup.settings ?? AppSettings(), todos: backup.todos ?? [], phrases: backup.phrases ?? [],
+                                lineDays: backup.lineDays ?? [])
             if let t = backup.theme, let key = AppThemeKey(rawValue: t) { themeKey = key }
             calendarPersonID = data.persons.first?.id
         } else {
@@ -804,6 +972,10 @@ final class CalendarStore: ObservableObject {
             data.todos.append(contentsOf: (backup.todos ?? []).filter { !todoIDs.contains($0.id) })
             let phraseIDs = Set(data.phrases.map { $0.id })
             data.phrases.append(contentsOf: (backup.phrases ?? []).filter { !phraseIDs.contains($0.id) })
+            var lineByKey: [String: LineDay] = [:]
+            for day in data.lineDays { lineByKey[day.id] = day }
+            for day in backup.lineDays ?? [] where lineByKey[day.id] == nil { lineByKey[day.id] = day }
+            data.lineDays = lineByKey.values.sorted { $0.date < $1.date }
         }
         save()
     }
@@ -818,6 +990,89 @@ final class CalendarStore: ObservableObject {
     }
 }
 
+// MARK: - LINE talk-history import
+
+/// Parses the .txt file LINE creates with トーク履歴を送信. Only per-day
+/// counts are kept (total / mine / theirs / who started and who ended the
+/// day); the message text itself is read once and never stored.
+enum LineImportParser {
+    struct Result {
+        var days: [LineDay]
+        var partnerName: String?
+        var totalMessages: Int
+    }
+
+    private struct DayAcc {
+        var total = 0
+        var bySender: [String: Int] = [:]
+        var firstSender: String?
+        var lastSender: String?
+    }
+
+    static func parse(_ text: String) -> Result? {
+        var partnerName: String?
+        if let line = text.components(separatedBy: .newlines).first,
+           let start = line.range(of: "] "),
+           let end = line.range(of: "とのトーク履歴") {
+            let name = String(line[start.upperBound..<end.lowerBound]).trimmingCharacters(in: .whitespaces)
+            if !name.isEmpty { partnerName = name }
+        }
+
+        let dateRegex = try? NSRegularExpression(pattern: "^([0-9]{4})/([0-9]{2})/([0-9]{2})\\(")
+        let msgRegex = try? NSRegularExpression(pattern: "^([0-9]{2}):([0-9]{2})\t([^\t]+)\t")
+
+        var order: [String] = []
+        var acc: [String: DayAcc] = [:]
+        var currentDate: String?
+        var totalMessages = 0
+
+        for rawLine in text.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .init(charactersIn: "\r"))
+            let full = NSRange(line.startIndex..<line.endIndex, in: line)
+            if let m = dateRegex?.firstMatch(in: line, range: full),
+               let y = Range(m.range(at: 1), in: line),
+               let mo = Range(m.range(at: 2), in: line),
+               let d = Range(m.range(at: 3), in: line) {
+                currentDate = "\(line[y])-\(line[mo])-\(line[d])"
+                if acc[currentDate!] == nil {
+                    acc[currentDate!] = DayAcc()
+                    order.append(currentDate!)
+                }
+                continue
+            }
+            guard let currentDate, var day = acc[currentDate],
+                  let m = msgRegex?.firstMatch(in: line, range: full),
+                  let sRange = Range(m.range(at: 3), in: line) else { continue }
+            let sender = String(line[sRange])
+            day.total += 1
+            day.bySender[sender, default: 0] += 1
+            if day.firstSender == nil { day.firstSender = sender }
+            day.lastSender = sender
+            acc[currentDate] = day
+            totalMessages += 1
+        }
+
+        guard !order.isEmpty, totalMessages > 0 else { return nil }
+
+        let days: [LineDay] = order.map { date in
+            let day = acc[date] ?? DayAcc()
+            var mine = 0
+            var theirs = 0
+            var firstMine: Bool?
+            var lastMine: Bool?
+            if let partnerName, day.bySender[partnerName] != nil {
+                theirs = day.bySender[partnerName] ?? 0
+                mine = day.total - theirs
+                if let first = day.firstSender { firstMine = first != partnerName }
+                if let last = day.lastSender { lastMine = last != partnerName }
+            }
+            return LineDay(personId: "", date: date, total: day.total, mine: mine, theirs: theirs,
+                           firstMine: firstMine, lastMine: lastMine, manual: false)
+        }
+        return Result(days: days, partnerName: partnerName, totalMessages: totalMessages)
+    }
+}
+
 // MARK: - Root
 
 struct TabDef {
@@ -829,6 +1084,7 @@ struct TabDef {
 struct ContentView: View {
     @EnvironmentObject var store: CalendarStore
     @State private var selectedTab = "home"
+    @State private var showLine = false
 
     static let tabDefs: [TabDef] = [
         TabDef(key: "home", title: "ホーム", icon: "house.fill"),
@@ -852,12 +1108,12 @@ struct ContentView: View {
         ZStack {
             TabView(selection: $selectedTab) {
                 if tabShown("home") {
-                    HomeView(goCalendar: { selectedTab = "cal" })
+                    HomeView(goCalendar: { selectedTab = "cal" }, goLine: { showLine = true })
                         .tabItem { Label(tabTitle(Self.tabDefs[0]), systemImage: Self.tabDefs[0].icon) }
                         .tag("home")
                 }
                 if tabShown("cal") {
-                    CalendarView()
+                    CalendarView(goLine: { showLine = true })
                         .tabItem { Label(tabTitle(Self.tabDefs[1]), systemImage: Self.tabDefs[1].icon) }
                         .tag("cal")
                 }
@@ -883,6 +1139,10 @@ struct ContentView: View {
             .tint(store.theme.deep)
             .fontDesign(.rounded)
             .background(store.theme.cream.ignoresSafeArea())
+            .sheet(isPresented: $showLine) {
+                LineView()
+                    .environmentObject(store)
+            }
 
             if let celebration = store.celebration {
                 CelebrationView(celebration: celebration)
@@ -994,6 +1254,7 @@ struct EmptyState: View {
 struct HomeView: View {
     @EnvironmentObject var store: CalendarStore
     let goCalendar: () -> Void
+    let goLine: () -> Void
     @State private var showAdd = false
     @State private var editTarget: Person?
     @State private var deleteTarget: Person?
@@ -1011,6 +1272,7 @@ struct HomeView: View {
                                 personCard(person)
                             }
                         }
+                        lineEntryCard
                     }
 
                     if store.data.persons.isEmpty {
@@ -1070,6 +1332,39 @@ struct HomeView: View {
                 Text(mutualTarget.map { "\($0.name)との関係を「両思い」にします。" } ?? "")
             }
         }
+    }
+
+    private var lineEntryCard: some View {
+        let person = store.data.persons.first
+        let streak = person.map { store.lineStreak(for: $0.id) } ?? 0
+        let talkedToday = person.map { store.lineDay(for: $0.id, on: DateKit.todayString()) != nil } ?? false
+        return Button {
+            goLine()
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "message.fill")
+                    .font(.system(size: 16))
+                    .foregroundStyle(.white)
+                    .frame(width: 38, height: 38)
+                    .background(Color(hex: "#06C755"), in: Circle())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("LINEの記録")
+                        .font(.system(.subheadline, design: .rounded).weight(.bold))
+                        .foregroundStyle(store.theme.text)
+                    Text(streak > 0 ? "\(streak)日連続でLINE中 ／ \(talkedToday ? "今日も話した" : "今日はまだ")" : "トーク履歴の取り込みと連続日数")
+                        .font(.system(.caption, design: .rounded))
+                        .foregroundStyle(store.theme.sub)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(store.theme.muted)
+            }
+            .padding(16)
+            .cardStyle(cornerRadius: 22)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private func personCard(_ person: Person) -> some View {
@@ -1153,6 +1448,26 @@ struct HomeView: View {
                 }
             }
             .padding(.top, 10)
+
+            if !store.lineDays(for: person.id).isEmpty {
+                let lineStreak = store.lineStreak(for: person.id)
+                let talkedToday = store.lineDay(for: person.id, on: DateKit.todayString()) != nil
+                HStack(spacing: 8) {
+                    Text("LINE \(lineStreak)日連続")
+                        .font(.system(.caption, design: .rounded).weight(.bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .background(Color(hex: person.color), in: Capsule())
+                    Text(talkedToday ? "今日もLINEした" : "今日はまだLINEしてない")
+                        .font(.system(.caption, design: .rounded).weight(.medium))
+                        .foregroundStyle(store.theme.sub)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .background(store.theme.petal, in: Capsule())
+                }
+                .padding(.top, 8)
+            }
 
             if !person.fields.isEmpty {
                 VStack(alignment: .leading, spacing: 3) {
@@ -1415,6 +1730,7 @@ struct DayRequest: Identifiable {
 
 struct CalendarView: View {
     @EnvironmentObject var store: CalendarStore
+    let goLine: () -> Void
     @State private var selectedPersonID: String?
     @State private var monthDate = Calendar.current.date(from: Calendar.current.dateComponents([.year, .month], from: Date())) ?? Date()
     @State private var selectedDate = DateKit.todayString()
@@ -1437,6 +1753,7 @@ struct CalendarView: View {
                         }
                         monthHeader
                         calendarGrid
+                        lineStrip
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 12)
@@ -1512,6 +1829,37 @@ struct CalendarView: View {
             }
             .padding(.vertical, 2)
         }
+    }
+
+    private var lineStrip: some View {
+        let streak = person.map { store.lineStreak(for: $0.id) } ?? 0
+        let talkedToday = person.map { store.lineDay(for: $0.id, on: DateKit.todayString()) != nil } ?? false
+        return Button {
+            goLine()
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "message.fill")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white)
+                    .frame(width: 26, height: 26)
+                    .background(Color(hex: "#06C755"), in: Circle())
+                Text(streak > 0 ? "LINE \(streak)日連続 ／ \(talkedToday ? "今日も話した" : "今日はまだ")" : "LINEの記録")
+                    .font(.system(.subheadline, design: .rounded).weight(.semibold))
+                    .foregroundStyle(store.theme.text)
+                Spacer()
+                Text("記録と統計")
+                    .font(.system(.caption, design: .rounded))
+                    .foregroundStyle(store.theme.muted)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(store.theme.muted)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .cardStyle(cornerRadius: 18)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private var monthHeader: some View {
@@ -1615,24 +1963,30 @@ struct CalendarView: View {
             p.since == ds || p.met == ds || p.mutual == ds ||
             (p.birthday.map { String($0.dropFirst(5)) == String(ds.dropFirst(5)) } ?? false)
         } ?? false
+        let hasLine = person.map { store.lineDay(for: $0.id, on: ds) != nil } ?? false
         return Button {
             selectedDate = ds
         } label: {
             VStack(spacing: 3) {
                 ZStack {
-                    if isToday {
+                    if isSelected {
                         Circle().fill(store.theme.rose).frame(width: 30, height: 30)
-                    } else if isSelected {
-                        Circle().fill(store.theme.petal).frame(width: 30, height: 30)
+                    } else if isToday {
+                        Circle()
+                            .strokeBorder(store.theme.rose, lineWidth: 1.6)
+                            .frame(width: 30, height: 30)
                     }
                     Text("\(day)")
                         .font(.system(size: 16, weight: isToday || isSelected ? .bold : .medium, design: .rounded))
-                        .foregroundStyle(isToday ? Color.white : store.theme.text)
+                        .foregroundStyle(isSelected ? Color.white : isToday ? store.theme.rose : store.theme.text)
                 }
                 .frame(height: 30)
                 HStack(spacing: 3) {
                     if !entries.isEmpty {
                         Circle().fill(Color(hex: person?.color ?? "#e8698a")).frame(width: 5, height: 5)
+                    }
+                    if hasLine {
+                        Circle().fill(Color(hex: "#06C755")).frame(width: 5, height: 5)
                     }
                     if isSpecial {
                         Circle().fill(store.theme.rose).frame(width: 5, height: 5)
@@ -1685,6 +2039,7 @@ struct CalendarView: View {
 
             if let person {
                 specialRows(person)
+                linePanelRow(person)
             }
 
             if selectedEntries.isEmpty {
@@ -1735,6 +2090,36 @@ struct CalendarView: View {
             Text("終日")
                 .font(.system(.caption, design: .rounded))
                 .foregroundStyle(store.theme.muted)
+        }
+    }
+
+    @ViewBuilder
+    private func linePanelRow(_ person: Person) -> some View {
+        if let lineDay = store.lineDay(for: person.id, on: selectedDate) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 10) {
+                    Image(systemName: "message.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.white)
+                        .frame(width: 26, height: 26)
+                        .background(Color(hex: "#06C755"), in: Circle())
+                    Text("LINEで話した")
+                        .font(.system(.subheadline, design: .rounded).weight(.semibold))
+                        .foregroundStyle(store.theme.text)
+                    Spacer()
+                    if lineDay.total > 0 {
+                        Text("\(lineDay.total)件")
+                            .font(.system(.caption, design: .rounded))
+                            .foregroundStyle(store.theme.muted)
+                    }
+                }
+                if !lineDay.note.isEmpty {
+                    Text(lineDay.note)
+                        .font(.system(.subheadline, design: .rounded))
+                        .foregroundStyle(store.theme.sub)
+                        .padding(.leading, 36)
+                }
+            }
         }
     }
 
@@ -1831,6 +2216,8 @@ struct DaySheet: View {
     @State private var photoItem: PhotosPickerItem?
     @State private var showPhotoPicker = false
     @State private var photoDataURL: String?
+    @State private var lineNote = ""
+    @State private var lineLoaded = false
 
     private let moods = ["ときめき", "普通", "切ない", "つらい"]
 
@@ -1889,6 +2276,10 @@ struct DaySheet: View {
                             .padding(.vertical, 4)
                         }
                     }
+                }
+
+                Section("LINE") {
+                    lineSectionContent
                 }
 
                 Section("この日に記録を追加") {
@@ -1994,9 +2385,53 @@ struct DaySheet: View {
                     }
                 }
             }
+            .onAppear {
+                if !lineLoaded {
+                    lineNote = store.lineDay(for: personID, on: date)?.note ?? ""
+                    lineLoaded = true
+                }
+            }
+            .onChange(of: lineNote) { _, newValue in
+                if lineLoaded {
+                    store.setLineNote(personID: personID, date: date, note: newValue)
+                }
+            }
         }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
+    }
+
+    @ViewBuilder
+    private var lineSectionContent: some View {
+        let lineDay = store.lineDay(for: personID, on: date)
+        if let lineDay, !lineDay.manual {
+            HStack {
+                Text("LINEで話した")
+                    .font(.system(.subheadline, design: .rounded))
+                Spacer()
+                Text("\(lineDay.total)件")
+                    .font(.system(.caption, design: .rounded))
+                    .foregroundStyle(store.theme.muted)
+            }
+        } else {
+            Toggle("LINEで話した", isOn: Binding(
+                get: { lineDay != nil },
+                set: { value in store.setManualLineDay(personID: personID, date: date, talked: value) }
+            ))
+            .font(.system(.subheadline, design: .rounded))
+        }
+        TextEditor(text: $lineNote)
+            .frame(minHeight: 70)
+            .overlay(alignment: .topLeading) {
+                if lineNote.isEmpty {
+                    Text("LINEでいちばん嬉しかった・楽しかったこと")
+                        .font(.system(.subheadline, design: .rounded))
+                        .foregroundStyle(store.theme.muted)
+                        .padding(.top, 8)
+                        .padding(.leading, 5)
+                        .allowsHitTesting(false)
+                }
+            }
     }
 
     private func badge(_ label: String) -> some View {
@@ -2006,6 +2441,418 @@ struct DaySheet: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
             .background(store.theme.petal, in: Capsule())
+    }
+}
+
+// MARK: - LINE
+
+struct LineView: View {
+    @EnvironmentObject var store: CalendarStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var selectedPersonID: String?
+    @State private var showImporter = false
+    @State private var alertText: String?
+    @State private var manualDate = Date()
+
+    private var person: Person? {
+        store.person(selectedPersonID ?? store.calendarPersonID)
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 14) {
+                    HStack {
+                        Text("LINEの記録")
+                            .font(.system(.title3, design: .rounded).weight(.bold))
+                            .foregroundStyle(store.theme.text)
+                        Spacer()
+                        Button("閉じる") { dismiss() }
+                            .font(.system(.subheadline, design: .rounded).weight(.semibold))
+                    }
+                    if store.data.persons.isEmpty {
+                        EmptyState(message: "片思い中の人を追加するとLINEの記録が見られます")
+                    } else if let person {
+                        if store.data.persons.count > 1 {
+                            personPicker
+                        }
+                        todayCard(person)
+                        let days = store.lineDays(for: person.id)
+                        if days.isEmpty {
+                            EmptyState(message: "まだLINEの記録がありません\n下の「取り込み」からトーク履歴を読み込むか、手動で記録できます")
+                        } else {
+                            summaryGrid(person, days: days)
+                            heatmapCard(person, days: days)
+                            monthlyCard(person, days: days)
+                            balanceCard(person, days: days)
+                            missingCard(person)
+                        }
+                        manualCard(person)
+                        importCard(person)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+                .padding(.bottom, 28)
+            }
+            .background(store.theme.cream.ignoresSafeArea())
+            .toolbar(.hidden, for: .navigationBar)
+            .onAppear { selectedPersonID = person?.id }
+            .alert("LINEの記録", isPresented: Binding(
+                get: { alertText != nil }, set: { if !$0 { alertText = nil } }
+            )) {
+                Button("OK") { alertText = nil }
+            } message: {
+                Text(alertText ?? "")
+            }
+            .fileImporter(isPresented: $showImporter, allowedContentTypes: [.plainText, .text]) { result in
+                if let person { handleImport(result, personID: person.id) }
+            }
+        }
+    }
+
+    private var personPicker: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(store.data.persons) { p in
+                    let active = p.id == person?.id
+                    Button {
+                        selectedPersonID = p.id
+                        store.calendarPersonID = p.id
+                    } label: {
+                        HStack(spacing: 7) {
+                            Circle()
+                                .fill(active ? Color.white.opacity(0.9) : Color(hex: p.color))
+                                .frame(width: 7, height: 7)
+                            Text(p.name)
+                                .font(.system(.subheadline, design: .rounded).weight(.semibold))
+                        }
+                        .foregroundStyle(active ? Color.white : store.theme.text)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(active ? Color(hex: p.color) : store.theme.card, in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color(hex: p.color).opacity(active ? 0 : 0.35), lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.vertical, 2)
+        }
+    }
+
+    private func todayCard(_ person: Person) -> some View {
+        let today = DateKit.todayString()
+        let talkedToday = store.lineDay(for: person.id, on: today) != nil
+        let streak = store.lineStreak(for: person.id)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                PersonAvatar(person: person, size: 44)
+                Text(person.name)
+                    .font(.system(.headline, design: .rounded))
+                    .foregroundStyle(store.theme.text)
+                    .lineLimit(1)
+                Spacer()
+                Text(talkedToday ? "今日LINEした" : "今日はまだ")
+                    .font(.system(.caption, design: .rounded).weight(.bold))
+                    .foregroundStyle(talkedToday ? .white : store.theme.sub)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 5)
+                    .background(talkedToday ? Color(hex: person.color) : store.theme.petal, in: Capsule())
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text("\(streak)")
+                    .font(.system(size: 38, weight: .bold, design: .rounded))
+                    .foregroundStyle(store.theme.deep)
+                Text("日連続でLINE中")
+                    .font(.system(.body, design: .rounded))
+                    .foregroundStyle(store.theme.sub)
+            }
+            if !talkedToday && streak > 0 {
+                Text("今日話すと\(streak + 1)日目になります")
+                    .font(.system(.caption, design: .rounded))
+                    .foregroundStyle(store.theme.muted)
+            }
+            if let first = store.lineDays(for: person.id).first, let last = store.lineDays(for: person.id).last {
+                Text("最初のLINE: \(DateKit.japanese(first.date)) ／ 最後のLINE: \(DateKit.japanese(last.date))")
+                    .font(.system(.caption, design: .rounded))
+                    .foregroundStyle(store.theme.muted)
+            }
+        }
+        .padding(16)
+        .cardStyle()
+    }
+
+    private func summaryGrid(_ person: Person, days: [LineDay]) -> some View {
+        let totalMessages = days.reduce(0) { $0 + $1.total }
+        return LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+            lineStatCard(value: "\(days.count)", label: "会話した日数")
+            lineStatCard(value: "\(store.lineLongestStreak(for: person.id))", label: "最長連続日数")
+            lineStatCard(value: "\(totalMessages)", label: "合計メッセージ")
+        }
+    }
+
+    private func lineStatCard(value: String, label: String) -> some View {
+        VStack(spacing: 3) {
+            Text(value)
+                .font(.system(.title2, design: .rounded).weight(.bold))
+                .foregroundStyle(store.theme.deep)
+            Text(label)
+                .font(.system(.caption2, design: .rounded))
+                .foregroundStyle(store.theme.muted)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 14)
+        .cardStyle(cornerRadius: 18)
+    }
+
+    private func heatmapCard(_ person: Person, days: [LineDay]) -> some View {
+        let byDate: [String: LineDay] = Dictionary(uniqueKeysWithValues: days.map { ($0.date, $0) })
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        let start = cal.date(byAdding: .day, value: -104, to: today) ?? today
+        let keys: [String] = (0..<105).map { offset in
+            DateKit.string(from: cal.date(byAdding: .day, value: offset, to: start) ?? start)
+        }
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("最近105日")
+                .font(.system(.subheadline, design: .rounded).weight(.bold))
+                .foregroundStyle(store.theme.text)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 15), spacing: 3) {
+                ForEach(keys, id: \.self) { key in
+                    let day = byDate[key]
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        .fill(heatColor(person: person, day: day))
+                        .frame(height: 14)
+                }
+            }
+            HStack(spacing: 6) {
+                Text("少ない")
+                    .font(.system(.caption2, design: .rounded))
+                    .foregroundStyle(store.theme.muted)
+                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                    .fill(store.theme.petal)
+                    .frame(width: 14, height: 14)
+                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                    .fill(Color(hex: person.color).opacity(0.4))
+                    .frame(width: 14, height: 14)
+                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                    .fill(Color(hex: person.color).opacity(0.7))
+                    .frame(width: 14, height: 14)
+                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                    .fill(Color(hex: person.color))
+                    .frame(width: 14, height: 14)
+                Text("多い")
+                    .font(.system(.caption2, design: .rounded))
+                    .foregroundStyle(store.theme.muted)
+                Spacer()
+                Text("色がついた日がLINEした日です")
+                    .font(.system(.caption2, design: .rounded))
+                    .foregroundStyle(store.theme.muted)
+            }
+        }
+        .padding(16)
+        .cardStyle()
+    }
+
+    private func heatColor(person: Person, day: LineDay?) -> Color {
+        guard let day else { return store.theme.petal }
+        if day.manual || day.total < 30 { return Color(hex: person.color).opacity(0.4) }
+        if day.total < 100 { return Color(hex: person.color).opacity(0.7) }
+        return Color(hex: person.color)
+    }
+
+    private func monthlyCard(_ person: Person, days: [LineDay]) -> some View {
+        let cal = Calendar.current
+        let thisMonth = cal.date(from: cal.dateComponents([.year, .month], from: Date())) ?? Date()
+        let months: [(label: String, total: Int)] = (0..<6).reversed().map { back in
+            let monthDate = cal.date(byAdding: .month, value: -back, to: thisMonth) ?? thisMonth
+            let comps = cal.dateComponents([.year, .month], from: monthDate)
+            let prefix = String(format: "%04d-%02d", comps.year ?? 0, comps.month ?? 0)
+            let total = days.filter { $0.date.hasPrefix(prefix) }.reduce(0) { $0 + $1.total }
+            return ("\(comps.year ?? 0)年\(comps.month ?? 0)月", total)
+        }
+        let maxTotal = max(1, months.map { $0.total }.max() ?? 1)
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("月ごとのメッセージ数")
+                .font(.system(.subheadline, design: .rounded).weight(.bold))
+                .foregroundStyle(store.theme.text)
+            ForEach(Array(months.enumerated()), id: \.offset) { _, month in
+                HStack(spacing: 10) {
+                    Text(month.label)
+                        .font(.system(.caption, design: .rounded))
+                        .foregroundStyle(store.theme.sub)
+                        .frame(width: 86, alignment: .leading)
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(store.theme.petal)
+                            Capsule()
+                                .fill(Color(hex: person.color))
+                                .frame(width: geo.size.width * CGFloat(month.total) / CGFloat(maxTotal))
+                        }
+                    }
+                    .frame(height: 8)
+                    Text("\(month.total)")
+                        .font(.system(.caption, design: .rounded).weight(.semibold))
+                        .foregroundStyle(store.theme.text)
+                        .frame(width: 48, alignment: .trailing)
+                }
+            }
+        }
+        .padding(16)
+        .cardStyle()
+    }
+
+    private func balanceCard(_ person: Person, days: [LineDay]) -> some View {
+        let mine = days.reduce(0) { $0 + $1.mine }
+        let theirs = days.reduce(0) { $0 + $1.theirs }
+        let total = mine + theirs
+        let startMine = days.filter { $0.firstMine == true }.count
+        let startTheirs = days.filter { $0.firstMine == false }.count
+        return Group {
+            if total > 0 {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("送った割合")
+                        .font(.system(.subheadline, design: .rounded).weight(.bold))
+                        .foregroundStyle(store.theme.text)
+                    GeometryReader { geo in
+                        HStack(spacing: 2) {
+                            Rectangle()
+                                .fill(Color(hex: person.color))
+                                .frame(width: geo.size.width * CGFloat(mine) / CGFloat(max(1, total)))
+                            Rectangle()
+                                .fill(store.theme.blush)
+                        }
+                    }
+                    .frame(height: 14)
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    Text("あなた \(mine)件（\(mine * 100 / max(1, total))%） ／ \(person.name) \(theirs)件（\(theirs * 100 / max(1, total))%）")
+                        .font(.system(.caption, design: .rounded))
+                        .foregroundStyle(store.theme.sub)
+                    if startMine + startTheirs > 0 {
+                        Text("その日の最初のメッセージは、あなたから \(startMine)日 ／ \(person.name)から \(startTheirs)日")
+                            .font(.system(.caption, design: .rounded))
+                            .foregroundStyle(store.theme.sub)
+                    }
+                }
+                .padding(16)
+                .cardStyle()
+            }
+        }
+    }
+
+    private func missingCard(_ person: Person) -> some View {
+        let missing = store.lineMissingDates(for: person.id)
+        let gap = store.lineLongestGap(for: person.id)
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("会話がなかった日")
+                .font(.system(.subheadline, design: .rounded).weight(.bold))
+                .foregroundStyle(store.theme.text)
+            if missing.isEmpty {
+                Text("最初のLINEから最後のLINEまで、会話がなかった日はありません")
+                    .font(.system(.caption, design: .rounded))
+                    .foregroundStyle(store.theme.sub)
+            } else {
+                Text("\(missing.count)日あります ／ いちばん長く空いたのは \(gap)日連続")
+                    .font(.system(.caption, design: .rounded))
+                    .foregroundStyle(store.theme.sub)
+                Text(missing.prefix(12).map { DateKit.japaneseWithWeekday($0) }.joined(separator: "、") + (missing.count > 12 ? "、ほか\(missing.count - 12)日" : ""))
+                    .font(.system(.caption, design: .rounded))
+                    .foregroundStyle(store.theme.text)
+            }
+        }
+        .padding(16)
+        .cardStyle()
+    }
+
+    private func manualCard(_ person: Person) -> some View {
+        let selected = DateKit.string(from: manualDate)
+        let existing = store.lineDay(for: person.id, on: selected)
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("手動で記録")
+                .font(.system(.subheadline, design: .rounded).weight(.bold))
+                .foregroundStyle(store.theme.text)
+            DatePicker("日付", selection: $manualDate, in: ...Date(), displayedComponents: .date)
+                .font(.system(.subheadline, design: .rounded))
+            if let existing, !existing.manual {
+                Text("この日は取り込み済みです（\(existing.total)件）")
+                    .font(.system(.caption, design: .rounded))
+                    .foregroundStyle(store.theme.muted)
+            } else if existing?.manual == true {
+                Button {
+                    store.setManualLineDay(personID: person.id, date: selected, talked: false)
+                } label: {
+                    Text("この日の記録を取り消す")
+                        .font(.system(.subheadline, design: .rounded).weight(.semibold))
+                        .foregroundStyle(store.theme.rose)
+                }
+                .buttonStyle(.plain)
+            } else {
+                Button {
+                    store.setManualLineDay(personID: person.id, date: selected, talked: true)
+                } label: {
+                    Text("この日LINEしたことにする")
+                        .font(.system(.subheadline, design: .rounded).weight(.bold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(Color(hex: person.color), in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            Text("取り込みをしていない日は、ここで1日ずつ記録できます")
+                .font(.system(.caption, design: .rounded))
+                .foregroundStyle(store.theme.muted)
+        }
+        .padding(16)
+        .cardStyle()
+    }
+
+    private func importCard(_ person: Person) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("トーク履歴を取り込む")
+                .font(.system(.subheadline, design: .rounded).weight(.bold))
+                .foregroundStyle(store.theme.text)
+            Text("LINEアプリで \(person.name) とのトークを開いて、設定 → トーク履歴を送信 で作った .txt ファイルを選ぶと、日ごとの件数だけを取り込みます。メッセージの中身は保存しません")
+                .font(.system(.caption, design: .rounded))
+                .foregroundStyle(store.theme.sub)
+            Button {
+                showImporter = true
+            } label: {
+                Text("トーク履歴を取り込む")
+                    .font(.system(.subheadline, design: .rounded).weight(.bold))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(Color(hex: person.color), in: Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(16)
+        .cardStyle()
+    }
+
+    private func handleImport(_ result: Result<URL, Error>, personID: String) {
+        guard case .success(let url) = result else { return }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let raw = try? Data(contentsOf: url),
+              let text = String(data: raw, encoding: .utf8) ?? String(data: raw, encoding: .shiftJIS),
+              let parsed = LineImportParser.parse(text) else {
+            alertText = "LINEのトーク履歴として読み取れませんでした"
+            return
+        }
+        let days = parsed.days.map { day -> LineDay in
+            var d = day
+            d.personId = personID
+            return d
+        }
+        store.importLineDays(personID: personID, days: days)
+        if let partner = parsed.partnerName {
+            alertText = "取り込みました：\(days.count)日分 ／ 合計\(parsed.totalMessages)件\n相手の名前は「\(partner)」として読み取りました"
+        } else {
+            alertText = "取り込みました：\(days.count)日分 ／ 合計\(parsed.totalMessages)件\n相手の名前が読み取れなかったので、件数の内訳なしで取り込みました"
+        }
     }
 }
 
@@ -2112,6 +2959,17 @@ struct StatsView: View {
             Text("連続記録 \(store.streak(for: person.id))日 ／ \(CalendarStore.nextMilestoneText(DateKit.daysSince(person.since), step: store.data.settings.mileStep))")
                 .font(.system(.caption, design: .rounded))
                 .foregroundStyle(store.theme.muted)
+
+            if !store.lineDays(for: person.id).isEmpty {
+                let lineDays = store.lineDays(for: person.id)
+                let lineTotal = lineDays.reduce(0) { $0 + $1.total }
+                Text("LINE \(store.lineStreak(for: person.id))日連続（最長 \(store.lineLongestStreak(for: person.id))日） ／ 会話した日 \(lineDays.count)日 ／ 合計 \(lineTotal)件")
+                    .font(.system(.caption, design: .rounded))
+                    .foregroundStyle(store.theme.muted)
+                Text(store.lineDay(for: person.id, on: DateKit.todayString()) != nil ? "今日もLINEしました" : "今日はまだLINEしていません")
+                    .font(.system(.caption, design: .rounded))
+                    .foregroundStyle(store.theme.muted)
+            }
 
             if entries.count > 1 {
                 Sparkline(entries: entries, color: Color(hex: person.color))
@@ -3071,7 +3929,7 @@ struct SettingsView: View {
                 Button("キャンセル", role: .cancel) { pendingBackup = nil }
             } message: {
                 if let pendingBackup {
-                    Text("ファイル内：片思い\(pendingBackup.persons.count)人 / 記録\(pendingBackup.entries.count)件。「統合」は今のデータに足し、「置き換え」は今のデータを消してファイルの内容にします。")
+                    Text("ファイル内：片思い\(pendingBackup.persons.count)人 / 記録\(pendingBackup.entries.count)件 / LINE\((pendingBackup.lineDays ?? []).count)日分。「統合」は今のデータに足し、「置き換え」は今のデータを消してファイルの内容にします。")
                 }
             }
         }
@@ -3310,7 +4168,7 @@ struct SettingsView: View {
     private var dataSection: some View {
         Section {
             VStack(alignment: .leading, spacing: 4) {
-                Text("片思い \(store.data.persons.count)人 ／ 記録 \(store.data.entries.count)件 ／ 写真 \(store.data.entries.filter { $0.photo != nil }.count)枚")
+                Text("片思い \(store.data.persons.count)人 ／ 記録 \(store.data.entries.count)件 ／ 写真 \(store.data.entries.filter { $0.photo != nil }.count)枚 ／ LINE \(store.data.lineDays.count)日分")
                     .font(.system(.subheadline, design: .rounded))
                 Text("サイズ 約\(store.dataSizeKB)KB ／ " + (store.lastBackupDate.map { "最後の書き出し \(DateKit.japanese($0))" } ?? "まだ書き出していません"))
                     .font(.system(.caption, design: .rounded))

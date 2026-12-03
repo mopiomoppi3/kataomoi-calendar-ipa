@@ -30,8 +30,18 @@ enum SharedStore {
         return groups
     }
 
+    /// Group IDs an AltStore-family signer (AltStore / SideStore) recorded in
+    /// this bundle's Info.plist under `ALTAppGroups` - the IDs it actually
+    /// granted at install time. Written into the app and each extension, so
+    /// this is the most direct record of the signer's rewriting. Read it
+    /// first, before the provisioning profile.
+    static func altStoreGroupIDs() -> [String] {
+        Bundle.main.object(forInfoDictionaryKey: "ALTAppGroups") as? [String] ?? []
+    }
+
     private static var candidateIDs: [String] {
-        var ids = provisionedGroupIDs()
+        var ids = altStoreGroupIDs()
+        for id in provisionedGroupIDs() where !ids.contains(id) { ids.append(id) }
         if !ids.contains(registeredGroupID) { ids.append(registeredGroupID) }
         if !ids.contains(fallbackGroupID) { ids.append(fallbackGroupID) }
         return ids
@@ -84,7 +94,8 @@ enum SharedStore {
             return (snapshot, .ok)
         }
         if !sawContainer {
-            return (WidgetSnapshot(), provisionedGroupIDs().isEmpty ? .noGroup : .noContainer)
+            let nothingGranted = provisionedGroupIDs().isEmpty && altStoreGroupIDs().isEmpty
+            return (WidgetSnapshot(), nothingGranted ? .noGroup : .noContainer)
         }
         return (WidgetSnapshot(), .noFile)
     }
@@ -97,6 +108,27 @@ struct WidgetSnapshot: Codable {
         var color: String
         var rel: String
         var birthday: String?
+        var lineStreak: Int = 0
+        var lineToday: Bool = false
+
+        init(name: String, since: String, color: String, rel: String, birthday: String?,
+             lineStreak: Int = 0, lineToday: Bool = false) {
+            self.name = name; self.since = since; self.color = color; self.rel = rel
+            self.birthday = birthday; self.lineStreak = lineStreak; self.lineToday = lineToday
+        }
+
+        private enum CodingKeys: String, CodingKey { case name, since, color, rel, birthday, lineStreak, lineToday }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+            since = try c.decodeIfPresent(String.self, forKey: .since) ?? ""
+            color = try c.decodeIfPresent(String.self, forKey: .color) ?? "#e8698a"
+            rel = try c.decodeIfPresent(String.self, forKey: .rel) ?? "片思い"
+            birthday = try c.decodeIfPresent(String.self, forKey: .birthday)
+            lineStreak = try c.decodeIfPresent(Int.self, forKey: .lineStreak) ?? 0
+            lineToday = try c.decodeIfPresent(Bool.self, forKey: .lineToday) ?? false
+        }
     }
     struct Todo: Codable {
         var text: String

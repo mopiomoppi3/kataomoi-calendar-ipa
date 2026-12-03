@@ -347,7 +347,7 @@ struct AppSettings: Codable, Hashable {
     var aiKey: String = ""
     var aiModel: String = "gemini-3.8-flash"
     /// Lightweight model for the many LINE analysis calls.
-    var lineAiModel: String = "gemini-3.8-flash-lite"
+    var lineAiModel: String = "gemini-3.5-flash-lite"
     var tabNames: [String: String] = [:]
     var tabsShow: [String: Bool] = [:]
     var mileEvent: Bool = true
@@ -372,7 +372,7 @@ struct AppSettings: Codable, Hashable {
         spId = try c.decodeIfPresent(String.self, forKey: .spId) ?? ""
         aiKey = try c.decodeIfPresent(String.self, forKey: .aiKey) ?? ""
         aiModel = try c.decodeIfPresent(String.self, forKey: .aiModel) ?? "gemini-3.8-flash"
-        lineAiModel = try c.decodeIfPresent(String.self, forKey: .lineAiModel) ?? "gemini-3.8-flash-lite"
+        lineAiModel = try c.decodeIfPresent(String.self, forKey: .lineAiModel) ?? "gemini-3.5-flash-lite"
         tabNames = try c.decodeIfPresent([String: String].self, forKey: .tabNames) ?? [:]
         tabsShow = try c.decodeIfPresent([String: Bool].self, forKey: .tabsShow) ?? [:]
         mileEvent = try c.decodeIfPresent(Bool.self, forKey: .mileEvent) ?? true
@@ -3610,6 +3610,16 @@ struct LineView: View {
         if store.data.settings.aiKey.isEmpty {
             alertText = "設定でGeminiのAPIキーを入れてから解析してください"
             return
+        }
+        // The same file also refreshes the count-based records (categories,
+        // reply pace, scores), so one file pick covers both.
+        if let parsed = LineImportParser.parse(text) {
+            let days = parsed.days.map { day -> LineDay in
+                var d = day
+                d.personId = person.id
+                return d
+            }
+            store.importLineDays(personID: person.id, days: days)
         }
         aiRunning = true
         let key = store.data.settings.aiKey

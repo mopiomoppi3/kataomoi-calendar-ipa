@@ -427,13 +427,14 @@ struct LineAIResult: Codable, Identifiable, Equatable, Hashable {
     var play: String = ""
     var action: String = ""
     var updatedAt: String = ""
+    var topics: [String] = []
 
     var id: String { personId }
 
     init(personId: String) { self.personId = personId }
 
     private enum CodingKeys: String, CodingKey {
-        case personId, monthSummaries, future, values, play, action, updatedAt
+        case personId, monthSummaries, future, values, play, action, updatedAt, topics
     }
 
     init(from decoder: Decoder) throws {
@@ -445,6 +446,7 @@ struct LineAIResult: Codable, Identifiable, Equatable, Hashable {
         play = try c.decodeIfPresent(String.self, forKey: .play) ?? ""
         action = try c.decodeIfPresent(String.self, forKey: .action) ?? ""
         updatedAt = try c.decodeIfPresent(String.self, forKey: .updatedAt) ?? ""
+        topics = try c.decodeIfPresent([String].self, forKey: .topics) ?? []
     }
 }
 
@@ -2763,6 +2765,7 @@ struct LineView: View {
     @State private var chatQuestion = ""
     @State private var chatBusy = false
     @State private var chatLog: [(q: String, a: String)] = []
+    @State private var topicBusy = false
 
     private var person: Person? {
         store.person(selectedPersonID ?? store.calendarPersonID)
@@ -2796,6 +2799,7 @@ struct LineView: View {
                             monthlyCard(person, days: days)
                             balanceCard(person, days: days)
                             scoreCard(person, days: days)
+                            mutualCard(person, days: days)
                             ratioCard(person, days: days)
                             typeBalanceCard(person, days: days)
                             if let ai = store.lineAIResult(for: person.id) {
@@ -2804,6 +2808,7 @@ struct LineView: View {
                             }
                             aiAnalysisCard(person)
                             aiChatCard(person, days: days)
+                            topicCard(person, days: days)
                             missingCard(person)
                         }
                         manualCard(person)
@@ -3210,6 +3215,81 @@ struct LineView: View {
         }
     }
 
+    /// Entertainment estimate of mutual interest, from talk patterns only:
+    /// how much the partner sends, how often they start the day, how fast
+    /// they reply, their share of emotional messages, and continuity.
+    private func mutualScore(days: [LineDay]) -> (total: Int, parts: [(label: String, score: Int)]) {
+        let sum: (KeyPath<LineDay, Int>) -> Int = { kp in days.reduce(0) { $0 + $1[keyPath: kp] } }
+        let mine = sum(\.mine), theirs = sum(\.theirs), total = mine + theirs
+        guard total > 0 else { return (0, []) }
+        let partnerShare = Double(theirs) / Double(total)
+        let shareScore = Int(round(100 - abs(partnerShare - 0.5) * 200))
+        let startDays = days.filter { $0.firstMine != nil }
+        let partnerStartShare = startDays.isEmpty ? 0.5 : Double(startDays.filter { $0.firstMine == false }.count) / Double(startDays.count)
+        let startScore = Int(round(min(100, partnerStartShare * 140)))
+        let cntT = sum(\.replyCntT)
+        let replyScore: Int = {
+            if cntT == 0 { return 50 }
+            let avg = Double(sum(\.replySecT)) / Double(cntT) / 60
+            return Int(max(0, min(100, 100 - avg * 6)))
+        }()
+        let emoM = sum(\.emotionM), emoT = sum(\.emotionT)
+        let emotionScore: Int = {
+            if emoM + emoT == 0 { return shareScore }
+            let share = Double(emoT) / Double(emoM + emoT)
+            return Int(round(100 - abs(share - 0.5) * 200))
+        }()
+        let sorted = days.map { $0.date }.sorted()
+        let continuity: Int = {
+            guard let first = sorted.first, let last = sorted.last,
+                  let f = DateKit.date(from: first), let l = DateKit.date(from: last) else { return 50 }
+            let span = max(1, (Calendar.current.dateComponents([.day], from: f, to: l).day ?? 0) + 1)
+            let talked = days.filter { $0.total > 0 || $0.manual }.count
+            return Int(round(Double(talked) / Double(span) * 100))
+        }()
+        let parts: [(label: String, score: Int)] = [
+            ("相手からの量", shareScore),
+            ("相手から始まる日", startScore),
+            ("相手の返信ペース", replyScore),
+            ("相手の感情表現", emotionScore),
+            ("続いている日数", continuity)
+        ]
+        let weighted = Double(shareScore) * 0.25 + Double(startScore) * 0.20
+            + Double(replyScore) * 0.15 + Double(emotionScore) * 0.20 + Double(continuity) * 0.20
+        return (Int(round(weighted)), parts)
+    }
+
+    private func mutualCard(_ person: Person, days: [LineDay]) -> some View {
+        let result = mutualScore(days: days)
+        return Group {
+            if result.total > 0 {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("両思いの確率")
+                        .font(.system(.subheadline, design: .rounded).weight(.bold))
+                        .foregroundStyle(store.theme.text)
+                    HStack(alignment: .lastTextBaseline, spacing: 3) {
+                        Text("\(result.total)")
+                            .font(.system(size: 44, weight: .bold, design: .rounded))
+                            .foregroundStyle(store.accentColor(for: person))
+                        Text("%")
+                            .font(.system(.title3, design: .rounded).weight(.bold))
+                            .foregroundStyle(store.theme.sub)
+                    }
+                    VStack(spacing: 7) {
+                        ForEach(result.parts, id: \.label) { part in
+                            scoreBar(part.label, part.score, person)
+                        }
+                    }
+                    Text("LINEの様子（相手が送ってくる量、その日の最初の一通、返信の速さ、感情表現の割合、続いている日数）から計算した目安です。気持ちそのものを判定するものではありません")
+                        .font(.system(.caption2, design: .rounded))
+                        .foregroundStyle(store.theme.muted)
+                }
+                .padding(16)
+                .cardStyle()
+            }
+        }
+    }
+
     private func replyText(_ minutes: Double) -> String {
         if minutes <= 0 { return "—" }
         if minutes < 60 { return "\(Int(round(minutes)))分" }
@@ -3568,6 +3648,7 @@ struct LineView: View {
         var context = """
         相手の名前は\(person.name)。LINEの記録：話した日 \(days.filter { $0.total > 0 }.count)日、合計\(days.reduce(0) { $0 + $1.total })件、連続記録 \(streak)日。
         バランススコア：トーク量\(m.talk)、会話テンション\(m.tension)、返信ペース\(m.reply)、思いやり度\(m.care)。
+        両思いの確率（会話パターンからの目安）：\(mutualScore(days: days).total)%。これは目安であり、相手の気持ちを断定するものではないとユーザーにも伝えてください。
         """
         if let ai = store.lineAIResult(for: person.id) {
             let summaries = ai.monthSummaries.keys.sorted().map { "\(monthLabelJP($0)): \(ai.monthSummaries[$0] ?? "")" }.joined(separator: "\n")
@@ -3595,6 +3676,130 @@ struct LineView: View {
                 alertText = "AIに聞けませんでした: \(error.localizedDescription)"
             }
             chatBusy = false
+        }
+    }
+
+    private func topicCard(_ person: Person, days: [LineDay]) -> some View {
+        let topics = store.lineAIResult(for: person.id)?.topics ?? []
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("話題の提案")
+                .font(.system(.subheadline, design: .rounded).weight(.bold))
+                .foregroundStyle(store.theme.text)
+            Text("これまでの記録（嬉しかったことのメモ、日記、相手の情報、月ごとサマリ）をもとに、次にLINEで話せそうな話題をAIが考えます")
+                .font(.system(.caption, design: .rounded))
+                .foregroundStyle(store.theme.sub)
+            ForEach(Array(topics.enumerated()), id: \.offset) { _, topic in
+                HStack(alignment: .top, spacing: 8) {
+                    Text(topic)
+                        .font(.system(.subheadline, design: .rounded))
+                        .foregroundStyle(store.theme.text)
+                    Spacer()
+                    Button {
+                        UIPasteboard.general.string = topic
+                    } label: {
+                        Text("コピー")
+                            .font(.system(.caption, design: .rounded).weight(.semibold))
+                            .foregroundStyle(store.accentColor(for: person))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(store.theme.petal.opacity(0.5), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            Button {
+                generateTopics(person, days: days)
+            } label: {
+                HStack(spacing: 8) {
+                    if topicBusy { ProgressView() }
+                    Text(topics.isEmpty ? "話題を提案してもらう" : "別の話題を提案してもらう")
+                        .font(.system(.subheadline, design: .rounded).weight(.bold))
+                }
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 11)
+                .background(store.accentColor(for: person), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(topicBusy)
+            if store.data.settings.aiKey.isEmpty {
+                Text("先に設定でGeminiのAPIキーを入れてください")
+                    .font(.system(.caption, design: .rounded))
+                    .foregroundStyle(store.theme.deep)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cardStyle()
+    }
+
+    private func generateTopics(_ person: Person, days: [LineDay]) {
+        if store.data.settings.aiKey.isEmpty {
+            alertText = "設定でGeminiのAPIキーを入れてから使ってください"
+            return
+        }
+        guard !topicBusy else { return }
+        topicBusy = true
+        let key = store.data.settings.aiKey
+        let model = store.data.settings.lineAiModel
+        var context: [String] = [
+            "相手の名前: \(person.name)",
+            "関係: \(person.rel ?? "片思い")",
+            "好きになってから: \(DateKit.daysSince(person.since))日",
+            "今日の日付: \(DateKit.japaneseWithWeekday(DateKit.todayString()))",
+            "LINE連続記録: \(store.lineStreak(for: person.id))日"
+        ]
+        for field in person.fields where !field.value.isEmpty {
+            context.append("\(field.label): \(field.value)")
+        }
+        if let b = person.birthday { context.append("相手の誕生日: \(b)") }
+        let diaries = store.entries(for: person.id).suffix(3).map { $0.text }.filter { !$0.isEmpty }
+        if !diaries.isEmpty { context.append("最近の日記: " + diaries.joined(separator: " / ")) }
+        let notes = days.filter { !$0.note.isEmpty }.suffix(5)
+        if !notes.isEmpty {
+            context.append("LINEで嬉しかった・楽しかったことのメモ: " + notes.map { "\($0.date): \($0.note)" }.joined(separator: " / "))
+        }
+        if let ai = store.lineAIResult(for: person.id),
+           let lastMonth = ai.monthSummaries.keys.sorted().last,
+           let summary = ai.monthSummaries[lastMonth] {
+            context.append("直近の月の会話のまとめ: " + summary)
+        }
+        let system = "あなたは、ユーザーが好きな人とのLINEで使える話題を考えるアシスタントです。重い話や踏み込みすぎる話題は避け、自然で軽く、相手が返しやすい話題にしてください。相手の気持ちを決めつける表現は使わないでください。"
+        let prompt = """
+        次の情報をもとに、今日このあとLINEで送れそうな話題を5つ提案してください。バリエーションを持たせて（相手の好きなもの、最近の出来事、季節の話題、軽い質問など）、各話題は次の形で書いてください。
+
+        【1】
+        タイトル: （短く）
+        一言: （そのまま送れる最初の一文の例）
+        理由: （なぜ今この話題が良さそうか、1文）
+
+        【情報】
+        \(context.joined(separator: "\n"))
+        """
+        let personID = person.id
+        Task {
+            do {
+                let answer = try await GeminiClient.send(apiKey: key, model: model, system: system,
+                                                         history: [AdviceMessage(role: "user", text: prompt)], maxTokens: 1400)
+                var blocks: [String] = []
+                var current: [String] = []
+                for line in answer.components(separatedBy: "\n") {
+                    if line.hasPrefix("【") {
+                        if !current.isEmpty { blocks.append(current.joined(separator: "\n")) }
+                        current = []
+                    } else if !line.trimmingCharacters(in: .whitespaces).isEmpty {
+                        current.append(line)
+                    }
+                }
+                if !current.isEmpty { blocks.append(current.joined(separator: "\n")) }
+                if blocks.isEmpty { blocks = [answer.trimmingCharacters(in: .whitespacesAndNewlines)] }
+                var ai = store.lineAIResult(for: personID) ?? LineAIResult(personId: personID)
+                ai.topics = blocks
+                store.saveLineAIResult(ai)
+            } catch {
+                alertText = "話題を提案できませんでした: \(error.localizedDescription)"
+            }
+            topicBusy = false
         }
     }
 

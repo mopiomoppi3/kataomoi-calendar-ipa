@@ -4,6 +4,7 @@ import AuthenticationServices
 import CryptoKit
 import ActivityKit
 import WidgetKit
+import WebKit
 import PhotosUI
 import UniformTypeIdentifiers
 import CoreLocation
@@ -1391,6 +1392,7 @@ struct ContentView: View {
     @EnvironmentObject var store: CalendarStore
     @State private var selectedTab = "home"
     @State private var showLine = false
+    @State private var showOmikuji = false
 
     static let tabDefs: [TabDef] = [
         TabDef(key: "home", title: "ホーム", icon: "house.fill"),
@@ -1414,7 +1416,7 @@ struct ContentView: View {
         ZStack {
             TabView(selection: $selectedTab) {
                 if tabShown("home") {
-                    HomeView(goCalendar: { selectedTab = "cal" }, goLine: { showLine = true })
+                    HomeView(goCalendar: { selectedTab = "cal" }, goLine: { showLine = true }, goOmikuji: { showOmikuji = true })
                         .tabItem { Label(tabTitle(Self.tabDefs[0]), systemImage: Self.tabDefs[0].icon) }
                         .tag("home")
                 }
@@ -1447,6 +1449,10 @@ struct ContentView: View {
             .background(store.theme.cream.ignoresSafeArea())
             .sheet(isPresented: $showLine) {
                 LineView()
+                    .environmentObject(store)
+            }
+            .sheet(isPresented: $showOmikuji) {
+                OmikujiView()
                     .environmentObject(store)
             }
 
@@ -1561,6 +1567,7 @@ struct HomeView: View {
     @EnvironmentObject var store: CalendarStore
     let goCalendar: () -> Void
     let goLine: () -> Void
+    let goOmikuji: () -> Void
     @State private var showAdd = false
     @State private var editTarget: Person?
     @State private var deleteTarget: Person?
@@ -1579,6 +1586,7 @@ struct HomeView: View {
                             }
                         }
                         lineEntryCard
+                        omikujiEntryCard
                     }
 
                     if store.data.persons.isEmpty {
@@ -1658,6 +1666,36 @@ struct HomeView: View {
                         .font(.system(.subheadline, design: .rounded).weight(.bold))
                         .foregroundStyle(store.theme.text)
                     Text(streak > 0 ? "\(streak)日連続でLINE中 ／ \(talkedToday ? "今日も話した" : "今日はまだ")" : "トーク履歴の取り込みと連続日数")
+                        .font(.system(.caption, design: .rounded))
+                        .foregroundStyle(store.theme.sub)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(store.theme.muted)
+            }
+            .padding(16)
+            .cardStyle(cornerRadius: 22)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var omikujiEntryCard: some View {
+        Button {
+            goOmikuji()
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 16))
+                    .foregroundStyle(.white)
+                    .frame(width: 38, height: 38)
+                    .background(Color(hex: "#B03A2E"), in: Circle())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("恋みくじ")
+                        .font(.system(.subheadline, design: .rounded).weight(.bold))
+                        .foregroundStyle(store.theme.text)
+                    Text("1日1回、今日の恋の運勢（おみくじ堂をアプリ内で開きます）")
                         .font(.system(.caption, design: .rounded))
                         .foregroundStyle(store.theme.sub)
                 }
@@ -2750,7 +2788,180 @@ struct DaySheet: View {
     }
 }
 
+// MARK: - 恋みくじ
+
+/// The 恋みくじ feature opens omikuji-do's koi-mikuji draw page in an
+/// in-app browser (WKWebView). The site refuses framing from other apps
+/// (X-Frame-Options: SAMEORIGIN), so it is loaded as a top-level page.
+/// The default website data store persists cookies and local storage
+/// inside the app, so the name entered on the site and its once-a-day
+/// draw state carry over between launches. This data belongs to the
+/// website store only; it is not part of the app's own backup.
+struct OmikujiView: View {
+    @EnvironmentObject var store: CalendarStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var isLoading = true
+    @State private var loadFailed = false
+    @State private var reloadToken = 0
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 14) {
+                Text("恋みくじ")
+                    .font(.system(.title3, design: .rounded).weight(.bold))
+                    .foregroundStyle(store.theme.text)
+                Spacer()
+                Button {
+                    loadFailed = false
+                    reloadToken += 1
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(.subheadline, design: .rounded).weight(.semibold))
+                        .foregroundStyle(store.theme.text)
+                }
+                .buttonStyle(.plain)
+                Button("閉じる") { dismiss() }
+                    .font(.system(.subheadline, design: .rounded).weight(.semibold))
+                    .foregroundStyle(store.theme.text)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 20)
+            .padding(.bottom, 10)
+            ZStack {
+                OmikujiWebView(isLoading: $isLoading, loadFailed: $loadFailed, reloadToken: reloadToken)
+                if isLoading && !loadFailed {
+                    ProgressView()
+                }
+                if loadFailed {
+                    VStack(spacing: 10) {
+                        Text("ページを読み込めませんでした")
+                            .font(.system(.subheadline, design: .rounded).weight(.semibold))
+                            .foregroundStyle(store.theme.text)
+                        Text("通信環境を確認して、もう一度試してください")
+                            .font(.system(.caption, design: .rounded))
+                            .foregroundStyle(store.theme.sub)
+                        Button {
+                            loadFailed = false
+                            reloadToken += 1
+                        } label: {
+                            Text("再読み込み")
+                                .font(.system(.subheadline, design: .rounded).weight(.bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 18)
+                                .padding(.vertical, 9)
+                                .background(store.theme.deep, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(20)
+                }
+            }
+        }
+        .background(store.theme.cream.ignoresSafeArea())
+    }
+}
+
+struct OmikujiWebView: UIViewRepresentable {
+    @Binding var isLoading: Bool
+    @Binding var loadFailed: Bool
+    var reloadToken: Int
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .default()
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.navigationDelegate = context.coordinator
+        webView.allowsBackForwardNavigationGestures = true
+        context.coordinator.lastReloadToken = reloadToken
+        if let url = URL(string: "https://koi-mikuji.omikuji-do.com/v3/draw/") {
+            webView.load(URLRequest(url: url))
+        }
+        return webView
+    }
+
+    func updateUIView(_ webView: WKWebView, context: Context) {
+        context.coordinator.parent = self
+        if context.coordinator.lastReloadToken != reloadToken {
+            context.coordinator.lastReloadToken = reloadToken
+            webView.reload()
+        }
+    }
+
+    final class Coordinator: NSObject, WKNavigationDelegate {
+        var parent: OmikujiWebView
+        var lastReloadToken = 0
+
+        init(parent: OmikujiWebView) { self.parent = parent }
+
+        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            parent.isLoading = true
+            parent.loadFailed = false
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            parent.isLoading = false
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            parent.isLoading = false
+            parent.loadFailed = true
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            parent.isLoading = false
+            parent.loadFailed = true
+        }
+
+        func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            guard let url = navigationAction.request.url, let host = url.host else {
+                decisionHandler(.allow)
+                return
+            }
+            let onSite = host == "omikuji-do.com" || host.hasSuffix(".omikuji-do.com")
+            let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
+            if !onSite && isMainFrame && navigationAction.navigationType == .linkActivated {
+                // Share buttons and other outbound links open in Safari.
+                UIApplication.shared.open(url)
+                decisionHandler(.cancel)
+            } else {
+                decisionHandler(.allow)
+            }
+        }
+    }
+}
+
 // MARK: - LINE
+
+/// Raw LINE history text kept only in memory for this app session, so one
+/// file (picked in the app or shared in from LINE) can feed both the count
+/// import and the AI analysis without picking the file again and again.
+/// Never written to disk; gone when the app is closed.
+final class LineTextCache {
+    static let shared = LineTextCache()
+    var text: String?
+    var personID: String?
+}
+
+/// Receives files handed to the app from other apps (LINE's share sheet ->
+/// open in KoiLog). SceneDelegate enqueues the URL; LineView consumes it.
+final class IncomingFileBox {
+    static let shared = IncomingFileBox()
+    static let notification = Notification.Name("KoiLogIncomingFile")
+    private(set) var pendingURL: URL?
+
+    func enqueue(_ url: URL) {
+        pendingURL = url
+        NotificationCenter.default.post(name: Self.notification, object: nil)
+    }
+
+    func consume() -> URL? {
+        defer { pendingURL = nil }
+        return pendingURL
+    }
+}
 
 struct LineView: View {
     @EnvironmentObject var store: CalendarStore
@@ -2821,7 +3032,27 @@ struct LineView: View {
             }
             .background(store.theme.cream.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
-            .onAppear { selectedPersonID = person?.id }
+            .safeAreaInset(edge: .bottom) {
+                Button { dismiss() } label: {
+                    Text("閉じる")
+                        .font(.system(.subheadline, design: .rounded).weight(.bold))
+                        .foregroundStyle(store.theme.text)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(store.theme.card, in: Capsule())
+                        .shadow(color: .black.opacity(0.10), radius: 6, y: 2)
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+            }
+            .onAppear {
+                selectedPersonID = person?.id
+                consumeIncomingFile()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: IncomingFileBox.notification)) { _ in
+                consumeIncomingFile()
+            }
             .alert("LINEの記録", isPresented: Binding(
                 get: { alertText != nil }, set: { if !$0 { alertText = nil } }
             )) {
@@ -3562,7 +3793,11 @@ struct LineView: View {
                 }
             } else {
                 Button {
-                    showAIImporter = true
+                    if let cached = LineTextCache.shared.text, LineTextCache.shared.personID == person.id {
+                        startAIAnalysis(text: cached, person: person)
+                    } else {
+                        showAIImporter = true
+                    }
                 } label: {
                     Text(existing == nil ? "トーク履歴を選んでAI解析" : "もう一度AI解析する")
                         .font(.system(.subheadline, design: .rounded).weight(.bold))
@@ -3572,6 +3807,11 @@ struct LineView: View {
                         .background(store.accentColor(for: person), in: Capsule())
                 }
                 .buttonStyle(.plain)
+                if LineTextCache.shared.text != nil, LineTextCache.shared.personID == person.id {
+                    Text("取り込み済みのトーク履歴をそのまま使います（ファイルは選び直しません）")
+                        .font(.system(.caption2, design: .rounded))
+                        .foregroundStyle(store.theme.muted)
+                }
                 if let existing, !existing.updatedAt.isEmpty {
                     Text("最終解析：\(existing.updatedAt)／モデル：\(store.data.settings.lineAiModel)")
                         .font(.system(.caption2, design: .rounded))
@@ -3805,27 +4045,22 @@ struct LineView: View {
 
     private func handleAIImport(_ result: Result<URL, Error>, person: Person) {
         guard case .success(let url) = result else { return }
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        guard let raw = try? Data(contentsOf: url),
-              let text = String(data: raw, encoding: .utf8) ?? String(data: raw, encoding: .shiftJIS) else {
+        guard let text = loadLineText(from: url) else {
             alertText = "トーク履歴として読み取れませんでした"
             return
         }
+        startAIAnalysis(text: text, person: person)
+    }
+
+    /// Runs the AI analysis on history text from any source (file pick,
+    /// share-sheet import, or the in-memory cache), refreshing the
+    /// count-based records from the same text first, so one file covers both.
+    private func startAIAnalysis(text: String, person: Person) {
         if store.data.settings.aiKey.isEmpty {
             alertText = "設定でGeminiのAPIキーを入れてから解析してください"
             return
         }
-        // The same file also refreshes the count-based records (categories,
-        // reply pace, scores), so one file pick covers both.
-        if let parsed = LineImportParser.parse(text) {
-            let days = parsed.days.map { day -> LineDay in
-                var d = day
-                d.personId = person.id
-                return d
-            }
-            store.importLineDays(personID: person.id, days: days)
-        }
+        _ = applyCountImport(text: text, personID: person.id)
         aiRunning = true
         let key = store.data.settings.aiKey
         let model = store.data.settings.lineAiModel
@@ -3967,9 +4202,22 @@ struct LineView: View {
             Text("トーク履歴を取り込む")
                 .font(.system(.subheadline, design: .rounded).weight(.bold))
                 .foregroundStyle(store.theme.text)
-            Text("LINEアプリで \(person.name) とのトークを開いて、設定 → トーク履歴を送信 で作った .txt ファイルを選ぶと、日ごとの件数だけを取り込みます。メッセージの中身は保存しません")
+            Text("LINEアプリで \(person.name) とのトークを開いて、設定 → トーク履歴を送信 → 共有で「恋ログ」を選ぶと、そのまま取り込めます。ファイルに保存した場合は下のボタンからも選べます。取り込むのは日ごとの件数だけで、メッセージの中身は保存しません")
                 .font(.system(.caption, design: .rounded))
                 .foregroundStyle(store.theme.sub)
+            Button {
+                if let url = URL(string: "line://") {
+                    UIApplication.shared.open(url)
+                }
+            } label: {
+                Text("LINEアプリを開く")
+                    .font(.system(.subheadline, design: .rounded).weight(.bold))
+                    .foregroundStyle(store.accentColor(for: person))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(store.theme.petal, in: Capsule())
+            }
+            .buttonStyle(.plain)
             Button {
                 showImporter = true
             } label: {
@@ -3986,27 +4234,59 @@ struct LineView: View {
         .cardStyle()
     }
 
-    private func handleImport(_ result: Result<URL, Error>, personID: String) {
-        guard case .success(let url) = result else { return }
+    /// Reads a LINE history file (UTF-8, falling back to Shift-JIS).
+    private func loadLineText(from url: URL) -> String? {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        guard let raw = try? Data(contentsOf: url),
-              let text = String(data: raw, encoding: .utf8) ?? String(data: raw, encoding: .shiftJIS),
-              let parsed = LineImportParser.parse(text) else {
-            alertText = "LINEのトーク履歴として読み取れませんでした"
-            return
-        }
+        guard let raw = try? Data(contentsOf: url) else { return nil }
+        return String(data: raw, encoding: .utf8) ?? String(data: raw, encoding: .shiftJIS)
+    }
+
+    /// Parses history text and stores the per-day counts. Also keeps the raw
+    /// text in the in-memory cache so the AI analysis can reuse the same
+    /// file. Returns (day count, total messages, partner name), or nil when
+    /// the text is not a LINE history.
+    private func applyCountImport(text: String, personID: String) -> (days: Int, total: Int, partner: String?)? {
+        guard let parsed = LineImportParser.parse(text) else { return nil }
         let days = parsed.days.map { day -> LineDay in
             var d = day
             d.personId = personID
             return d
         }
         store.importLineDays(personID: personID, days: days)
-        if let partner = parsed.partnerName {
-            alertText = "取り込みました：\(days.count)日分 ／ 合計\(parsed.totalMessages)件\n相手の名前は「\(partner)」として読み取りました"
-        } else {
-            alertText = "取り込みました：\(days.count)日分 ／ 合計\(parsed.totalMessages)件\n相手の名前が読み取れなかったので、件数の内訳なしで取り込みました"
+        LineTextCache.shared.text = text
+        LineTextCache.shared.personID = personID
+        return (days.count, parsed.totalMessages, parsed.partnerName)
+    }
+
+    private func handleImport(_ result: Result<URL, Error>, personID: String) {
+        guard case .success(let url) = result,
+              let text = loadLineText(from: url),
+              let summary = applyCountImport(text: text, personID: personID) else {
+            alertText = "LINEのトーク履歴として読み取れませんでした"
+            return
         }
+        if let partner = summary.partner {
+            alertText = "取り込みました：\(summary.days)日分 ／ 合計\(summary.total)件\n相手の名前は「\(partner)」として読み取りました"
+        } else {
+            alertText = "取り込みました：\(summary.days)日分 ／ 合計\(summary.total)件\n相手の名前が読み取れなかったので、件数の内訳なしで取り込みました"
+        }
+    }
+
+    /// Imports a history file that arrived via the share sheet
+    /// (LINE -> トーク履歴を送信 -> 共有 -> 恋ログで開く). The received copy
+    /// in the app's Inbox is deleted after parsing; only the counts are kept.
+    private func consumeIncomingFile() {
+        guard let url = IncomingFileBox.shared.consume(), url.isFileURL, let person else { return }
+        let text = loadLineText(from: url)
+        if url.path.contains("/Inbox/") {
+            try? FileManager.default.removeItem(at: url)
+        }
+        guard let text, let summary = applyCountImport(text: text, personID: person.id) else {
+            alertText = "共有されたファイルをトーク履歴として読み取れませんでした"
+            return
+        }
+        alertText = "共有されたトーク履歴を取り込みました：\(summary.days)日分 ／ 合計\(summary.total)件"
     }
 }
 

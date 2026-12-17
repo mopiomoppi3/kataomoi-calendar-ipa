@@ -193,6 +193,18 @@ func colorFromHex(_ hex: String) -> Color {
                  blue: Double(v & 0xFF) / 255)
 }
 
+/// Darker variant of a hex color, for small text that needs more contrast
+/// on the widget's near-white background.
+func deepColorFromHex(_ hex: String) -> Color {
+    var s = hex.trimmingCharacters(in: .whitespaces)
+    if s.hasPrefix("#") { s.removeFirst() }
+    guard s.count == 6, let v = UInt32(s, radix: 16) else { return .pink }
+    let f = 0.66
+    return Color(red: Double((v >> 16) & 0xFF) / 255 * f,
+                 green: Double((v >> 8) & 0xFF) / 255 * f,
+                 blue: Double(v & 0xFF) / 255 * f)
+}
+
 enum WidgetDateKit {
     static func date(from string: String) -> Date? {
         let f = DateFormatter()

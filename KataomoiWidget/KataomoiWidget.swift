@@ -122,7 +122,7 @@ struct DaysWidgetView: View {
                 case .systemLarge:
                     largeContent(person)
                 default:
-                    smallContent(person)
+                    smallContent(person, compactLine: true)
                 }
             } else {
                 VStack(spacing: 6) {
@@ -144,7 +144,7 @@ struct DaysWidgetView: View {
         }
     }
 
-    private func smallContent(_ person: WidgetSnapshot.Person) -> some View {
+    private func smallContent(_ person: WidgetSnapshot.Person, compactLine: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 4) {
                 Image(systemName: "heart.fill")
@@ -163,25 +163,31 @@ struct DaysWidgetView: View {
                     .foregroundStyle(.secondary)
             }
             Text(WidgetMilestones.nextText(days, step: snapshot.mileStep))
-                .font(.system(.caption2, design: .rounded))
-                .foregroundStyle(.secondary)
+                .font(.system(.caption2, design: .rounded).weight(.semibold))
+                .foregroundStyle(deepColorFromHex(person.color))
                 .lineLimit(1)
+                .minimumScaleFactor(0.85)
             if let b = WidgetMilestones.birthdayText(person.birthday, on: entry.date) {
                 Text(b)
                     .font(.system(.caption2, design: .rounded).weight(.semibold))
-                    .foregroundStyle(colorFromHex(person.color))
+                    .foregroundStyle(deepColorFromHex(person.color))
                     .lineLimit(1)
+                    .minimumScaleFactor(0.85)
             }
             if person.lineStreak > 0 {
-                Text(person.lineToday ? "LINE \(person.lineStreak)日連続・今日も話した" : "LINE \(person.lineStreak)日連続・今日はまだ")
+                let lineText = compactLine
+                    ? (person.lineToday ? "LINE \(person.lineStreak)日連続・話した" : "LINE \(person.lineStreak)日連続・まだ")
+                    : (person.lineToday ? "LINE \(person.lineStreak)日連続・今日も話した" : "LINE \(person.lineStreak)日連続・今日はまだ")
+                Text(lineText)
                     .font(.system(.caption2, design: .rounded).weight(.semibold))
-                    .foregroundStyle(colorFromHex(person.color))
+                    .foregroundStyle(deepColorFromHex(person.color))
                     .lineLimit(1)
+                    .minimumScaleFactor(0.85)
             }
             if let phrase = todayPhrase {
                 Text("「\(phrase)」")
                     .font(.system(.caption2, design: .rounded).weight(.semibold))
-                    .foregroundStyle(colorFromHex(person.color))
+                    .foregroundStyle(deepColorFromHex(person.color))
                     .lineLimit(2)
             }
         }
@@ -235,9 +241,25 @@ struct DaysWidgetView: View {
                         .font(.system(.subheadline, design: .rounded).weight(.bold))
                         .foregroundStyle(colorFromHex(p.color))
                     Text(WidgetMilestones.nextText(d, step: snapshot.mileStep))
-                        .font(.system(.caption2, design: .rounded))
-                        .foregroundStyle(.secondary)
+                        .font(.system(.caption2, design: .rounded).weight(.semibold))
+                        .foregroundStyle(deepColorFromHex(p.color))
                         .lineLimit(1)
+                }
+            }
+            if let p = snapshot.persons.first {
+                VStack(alignment: .leading, spacing: 4) {
+                    if let b = WidgetMilestones.birthdayText(p.birthday, on: entry.date) {
+                        Text(b)
+                            .font(.system(.subheadline, design: .rounded).weight(.semibold))
+                            .foregroundStyle(deepColorFromHex(p.color))
+                            .lineLimit(1)
+                    }
+                    if p.lineStreak > 0 {
+                        Text(p.lineToday ? "LINE \(p.lineStreak)日連続・今日も話した" : "LINE \(p.lineStreak)日連続・今日はまだ")
+                            .font(.system(.subheadline, design: .rounded).weight(.semibold))
+                            .foregroundStyle(deepColorFromHex(p.color))
+                            .lineLimit(1)
+                    }
                 }
             }
             if !phrases.isEmpty {
@@ -245,7 +267,7 @@ struct DaysWidgetView: View {
                 Text("言葉")
                     .font(.system(.caption, design: .rounded).weight(.bold))
                     .foregroundStyle(.secondary)
-                ForEach(Array(phrases.prefix(2).enumerated()), id: \.offset) { _, phrase in
+                ForEach(Array(phrases.prefix(3).enumerated()), id: \.offset) { _, phrase in
                     Text("「\(phrase)」")
                         .font(.system(.subheadline, design: .rounded).weight(.semibold))
                         .lineLimit(1)
@@ -256,7 +278,7 @@ struct DaysWidgetView: View {
                 Text("ToDo")
                     .font(.system(.caption, design: .rounded).weight(.bold))
                     .foregroundStyle(.secondary)
-                ForEach(Array(openTodos.prefix(4).enumerated()), id: \.offset) { _, todo in
+                ForEach(Array(openTodos.prefix(6).enumerated()), id: \.offset) { _, todo in
                     HStack(spacing: 6) {
                         Image(systemName: "circle")
                             .font(.system(size: 9))

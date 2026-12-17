@@ -28,6 +28,18 @@
                 <string>public.text</string>
             </array>
         </dict>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>恋ログ バックアップ</string>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>public.json</string>
+            </array>
+        </dict>
     </array>
     <key>CFBundleDevelopmentRegion</key>
     <string>ja</string>

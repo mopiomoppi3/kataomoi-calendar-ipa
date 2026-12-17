@@ -1393,6 +1393,8 @@ struct ContentView: View {
     @State private var selectedTab = "home"
     @State private var showLine = false
     @State private var showOmikuji = false
+    @State private var incomingBackup: BackupFile?
+    @State private var incomingBackupError = false
 
     static let tabDefs: [TabDef] = [
         TabDef(key: "home", title: "ホーム", icon: "house.fill"),
@@ -1463,7 +1465,34 @@ struct ContentView: View {
                     .zIndex(10)
             }
         }
-        .task { store.checkMilestones(); store.checkBirthdays() }
+        .task { store.checkMilestones(); store.checkBirthdays(); checkIncomingBackup() }
+        .onReceive(NotificationCenter.default.publisher(for: IncomingFileBox.notification)) { _ in
+            checkIncomingBackup()
+        }
+        .confirmationDialog(
+            "バックアップを読み込みますか？",
+            isPresented: Binding(get: { incomingBackup != nil }, set: { if !$0 { incomingBackup = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("統合") {
+                if let incomingBackup { store.importBackup(incomingBackup, replace: false) }
+                incomingBackup = nil
+            }
+            Button("置き換え", role: .destructive) {
+                if let incomingBackup { store.importBackup(incomingBackup, replace: true) }
+                incomingBackup = nil
+            }
+            Button("キャンセル", role: .cancel) { incomingBackup = nil }
+        } message: {
+            if let incomingBackup {
+                Text("ファイル内：片思い\(incomingBackup.persons.count)人 / 記録\(incomingBackup.entries.count)件 / LINE\((incomingBackup.lineDays ?? []).count)日分。「統合」は今のデータに足し、「置き換え」は今のデータを消してファイルの内容にします。")
+            }
+        }
+        .alert("バックアップ", isPresented: $incomingBackupError) {
+            Button("OK") { incomingBackupError = false }
+        } message: {
+            Text("片思いカレンダーのバックアップではありません")
+        }
         .alert("記念日おめでとう", isPresented: Binding(
             get: { store.milestoneText != nil },
             set: { if !$0 { store.milestoneText = nil } }
@@ -1482,6 +1511,15 @@ struct ContentView: View {
         }
         .onChange(of: store.data.settings.tabsShow) { _, _ in ensureSelection() }
         .onChange(of: store.data.settings.dash) { _, _ in ensureSelection() }
+    }
+
+    private func checkIncomingBackup() {
+        let result = IncomingFileBox.shared.consumeBackup()
+        if let backup = result.backup {
+            incomingBackup = backup
+        } else if result.failed {
+            incomingBackupError = true
+        }
     }
 
     private func ensureSelection() {
@@ -2946,20 +2984,45 @@ final class LineTextCache {
 }
 
 /// Receives files handed to the app from other apps (LINE's share sheet ->
-/// open in KoiLog). SceneDelegate enqueues the URL; LineView consumes it.
+/// open in KoiLog, or Files -> share a backup JSON -> open in KoiLog).
+/// SceneDelegate enqueues the URL. Backup JSON is decoded here and picked
+/// up by ContentView; LINE history text is consumed by LineView.
 final class IncomingFileBox {
     static let shared = IncomingFileBox()
     static let notification = Notification.Name("KoiLogIncomingFile")
     private(set) var pendingURL: URL?
+    private(set) var pendingBackup: BackupFile?
+    private(set) var pendingBackupError = false
 
     func enqueue(_ url: URL) {
-        pendingURL = url
+        if url.isFileURL && url.pathExtension.lowercased() == "json" {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            let raw = try? Data(contentsOf: url)
+            // The copy iOS put in the app's Inbox holds the user's whole
+            // history; don't leave it lying around.
+            if url.path.contains("/Inbox/") {
+                try? FileManager.default.removeItem(at: url)
+            }
+            if let raw, let backup = try? JSONDecoder().decode(BackupFile.self, from: raw) {
+                pendingBackup = backup
+            } else {
+                pendingBackupError = true
+            }
+        } else {
+            pendingURL = url
+        }
         NotificationCenter.default.post(name: Self.notification, object: nil)
     }
 
     func consume() -> URL? {
         defer { pendingURL = nil }
         return pendingURL
+    }
+
+    func consumeBackup() -> (backup: BackupFile?, failed: Bool) {
+        defer { pendingBackup = nil; pendingBackupError = false }
+        return (pendingBackup, pendingBackupError)
     }
 }
 

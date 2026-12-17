@@ -2991,8 +2991,6 @@ struct LineView: View {
                             .font(.system(.title3, design: .rounded).weight(.bold))
                             .foregroundStyle(store.theme.text)
                         Spacer()
-                        Button("閉じる") { dismiss() }
-                            .font(.system(.subheadline, design: .rounded).weight(.semibold))
                     }
                     if store.data.persons.isEmpty {
                         EmptyState(message: "片思い中の人を追加するとLINEの記録が見られます")
@@ -3032,19 +3030,18 @@ struct LineView: View {
             }
             .background(store.theme.cream.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
-            .safeAreaInset(edge: .bottom) {
+            .overlay(alignment: .topTrailing) {
                 Button { dismiss() } label: {
-                    Text("閉じる")
-                        .font(.system(.subheadline, design: .rounded).weight(.bold))
+                    Image(systemName: "xmark")
+                        .font(.system(size: 13, weight: .bold))
                         .foregroundStyle(store.theme.text)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
-                        .background(store.theme.card, in: Capsule())
-                        .shadow(color: .black.opacity(0.10), radius: 6, y: 2)
+                        .frame(width: 38, height: 38)
+                        .glassEffect(.regular.interactive(), in: Circle())
                 }
                 .buttonStyle(.plain)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
+                .accessibilityLabel("閉じる")
+                .padding(.top, 24)
+                .padding(.trailing, 16)
             }
             .onAppear {
                 selectedPersonID = person?.id
